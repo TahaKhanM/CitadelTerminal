@@ -1,0 +1,20 @@
+[build-system]
+requires = ["maturin>=1.4,<2.0"]
+build-backend = "maturin"
+
+[project]
+name = "sim_rs"
+version = "0.1.0"
+description = "Terminal action-phase simulator for candidate search and replay validation"
+requires-python = ">=3.9"
+authors = [{ name = "Muhammad Taha" }]
+classifiers = [
+    "Programming Language :: Rust",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: Implementation :: CPython",
+]
+
+[tool.maturin]
+# The search returns the final board and never reads per-frame events.
+no-default-features = true
+features = ["pyo3"]

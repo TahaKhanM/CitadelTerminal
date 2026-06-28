@@ -1,4 +1,1 @@
-cma>=3.3
-requests>=2.31
-# selenium is optional — only needed for `scrape_ranked_replays.py login`
-# selenium>=4.15
+numpy>=1.24,<3
