@@ -125,9 +125,9 @@ All `oracle_pure_M1Lite_*_upload/` and `smart_oracle_*_upload/` folders are at t
 
 ## 4. Backtest corpus (commit 533a111)
 
-410 oracle replays organized by variant under [Ranked Replays/](Ranked Replays/) with `_archive/<variant>/` provenance grouping.
+410 oracle replays organized by variant under Ranked Replays/ (`Ranked Replays/`, historical workspace artifact) with `_archive/<variant>/` provenance grouping.
 
-**Read first**: [docs/BACKTEST_CONTEXT.md](docs/BACKTEST_CONTEXT.md) — entry-point doc that:
+**Read first**: [docs/BACKTEST_CONTEXT.md](../workflow/BACKTEST_CONTEXT.md) — entry-point doc that:
 - Ranks all 14 local opponents by difficulty (Snorkeldink-v3-2 / Lostkids-base = hardest at 0/2; starter python-algo = easiest at 10/10)
 - Enumerates 5 server-only boss tier (R1 Sawtooth, R2 Infiltrator, R3 Jukebox, R4 Champion + 1 more)
 - Points to manifest files and how to run backtests
@@ -194,18 +194,18 @@ The Citadel sim has stochasticity (PYTHONHASHSEED). For close matchups (e.g., sn
 
 ---
 
-## 7. Reading order for the next Claude session
+## 7. Related technical records
 
 1. **This document** (you're here)
-2. [docs/BACKTEST_CONTEXT.md](docs/BACKTEST_CONTEXT.md) — local opp difficulty + how to backtest
+2. [docs/BACKTEST_CONTEXT.md](../workflow/BACKTEST_CONTEXT.md) — local opp difficulty + how to backtest
 3. [ORACLE_PURE_M1LITE_FULL_CONTEXT.md](ORACLE_PURE_M1LITE_FULL_CONTEXT.md) — session 1's full M2v3 lineage
 4. [SMART_ORACLE_F_HANDOFF.md](SMART_ORACLE_F_HANDOFF.md) — session 2's smart_oracle_F entry point
-5. [oracle_pure_M1Lite_VA_upload/CONTEXT_HANDOFF.md](oracle_pure_M1Lite_VA_upload/CONTEXT_HANDOFF.md) — pre-session §15 (track record) and §16 (M2 lessons)
+5. oracle_pure_M1Lite_VA_upload/CONTEXT_HANDOFF.md (`oracle_pure_M1Lite_VA_upload/CONTEXT_HANDOFF.md`, historical workspace artifact) — pre-session §15 (track record) and §16 (M2 lessons)
 6. Per-variant `VARIANT_*_REPORT.md` files — for variants you'll touch
 
 Then **before any work**:
 - Verify git is clean: `git status` (some pre-existing untracked files: `ORACLE_SUCCESSOR_PROMPT.md`, `data/citadel_*.json`, scheduled-task artifacts — leave them untouched unless asked)
-- Check live ladder state: API call to `/api/game/algo/mine/1338` via Claude in Chrome or curl with `~/.c1_session.json`
+- Check live ladder state: API call to `/api/game/algo/mine/1338` through an authenticated browser or curl with `~/.c1_session.json`
 
 ---
 

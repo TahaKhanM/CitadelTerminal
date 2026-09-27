@@ -8,8 +8,8 @@ evals.
 
 This file is the single entry point for "what does Oracle get tested
 against, and where are the replays?". For deep architecture details on
-Oracle itself, read [oracle_pure_M1Lite_upload/REPORT.md](../oracle_pure_M1Lite_upload/REPORT.md)
-and [oracle_pure_M1Lite_upload/CONTEXT_HANDOFF.md](../oracle_pure_M1Lite_upload/CONTEXT_HANDOFF.md).
+Oracle itself, read oracle_pure_M1Lite_upload/REPORT.md (`../oracle_pure_M1Lite_upload/REPORT.md`, historical workspace artifact)
+and oracle_pure_M1Lite_upload/CONTEXT_HANDOFF.md (`../oracle_pure_M1Lite_upload/CONTEXT_HANDOFF.md`, historical workspace artifact).
 
 ---
 
@@ -31,20 +31,20 @@ record — both sides played, deterministic engine.
 
 | # | Opponent (path) | Origin | Result | Tier | Notes |
 |---:|---|---|---|---|---|
-| 1 | [snorkeldink-v3-1](../research/finalist_repos/terminal-c1/snorkeldink-v3-1/algo_strategy.py) | **Harvard #1** ("The Travelling Salesmen") | **0/2** | hardest | Demo-funnel; same archetype that produces 6/8 of Oracle's live losses |
-| 2 | [snorkeldink-v3-3](../research/finalist_repos/terminal-c1/snorkeldink-v3-3/algo_strategy.py) | Harvard variant | 0/2 | hardest | 129-line compact form |
-| 3 | [snorkeldink-AdapDef](../research/finalist_repos/terminal-c1/snorkeldink-AdapDef/algo_strategy.py) | Harvard adaptive variant | 0/2 | hardest | Adapts wall corridor to Oracle |
-| 4 | [snorkeldink-v3-2](../research/finalist_repos/terminal-c1/snorkeldink-v3-2/algo_strategy.py) | Harvard variant | mixed | hardest | Added in K2 testing pass |
-| 5 | [Lostkids/python-2l](../research/finalist_repos/Terminal-Lostkids/python-2l/algo_strategy.py) | **LostKids** (APAC 3rd) — non-adaptive base | **0/2** | hardest | V-shape funnel-eater |
-| 6 | [Lostkids/python-2l-aet](../research/finalist_repos/Terminal-Lostkids/python-2l-aet/algo_strategy.py) | **LostKids** adaptive ("aet") | **10/10** | bar (Tier-3) | Hardest opponent Oracle reliably beats; λ=0.3 in VA regressed against this |
-| 7 | [funnel_INTER](../research/finalist_repos/Terminal-C1-Midwest-2022/funnel_INTER/algo_strategy.py) | **Midwest FUNNEL** ("Murphy's Lawyers", 5/24) | **10/10** | bar (Tier-3) | 723 lines — the largest opponent codebase |
-| 8 | [Lostkids/python-2l-md](../research/finalist_repos/Terminal-Lostkids/python-2l-md/algo_strategy.py) | LostKids medium-adaptive variant | 2/2 | informational | |
-| 9 | [terminal_c1_gt/python-algo](../research/finalist_repos/terminal_c1_gt/python-algo/) | **Georgia Tech** (Citadel team, wang5 base) | 2/2 | informational | Multi-strategy folder; uses one of `algo_strategy_wang*.py` at runtime |
-| 10 | [frumblesnatch-v1](../research/finalist_repos/terminal-c1/frumblesnatch-v1/algo_strategy.py) | Season-1 public algo | 2/2 | informational | |
-| 11 | [v13_second_ring](../algos/v13_second_ring/algo_strategy.py) | Oracle's predecessor (still on the server, rating 1707) | **10/10** | regression floor | Dropping below this = Oracle got worse |
-| 12 | [heuristic_v1](../algos/heuristic_v1/algo_strategy.py) | First in-house heuristic | **10/10** | bar (Tier-2) | Static defense + scout rush; trap-bug exposed Oracle here at T67-T68 |
-| 13 | [heuristic_v2](../algos/heuristic_v2/algo_strategy.py) | More aggressive heuristic, 798 lines | informal | tournament | Used in `replays/bestof_heuristic_v2_*` runs |
-| 14 | [python-algo (starter)](../C1GamesStarterKit-master/python-algo/algo_strategy.py) | Correlation One starter kit | **10/10** | bar (Tier-1, sanity) | Must win 100%; used as smoke test |
+| 1 | snorkeldink-v3-1 (`../research/finalist_repos/terminal-c1/snorkeldink-v3-1/algo_strategy.py`, historical workspace artifact) | **Harvard #1** ("The Travelling Salesmen") | **0/2** | hardest | Demo-funnel; same archetype that produces 6/8 of Oracle's live losses |
+| 2 | snorkeldink-v3-3 (`../research/finalist_repos/terminal-c1/snorkeldink-v3-3/algo_strategy.py`, historical workspace artifact) | Harvard variant | 0/2 | hardest | 129-line compact form |
+| 3 | snorkeldink-AdapDef (`../research/finalist_repos/terminal-c1/snorkeldink-AdapDef/algo_strategy.py`, historical workspace artifact) | Harvard adaptive variant | 0/2 | hardest | Adapts wall corridor to Oracle |
+| 4 | snorkeldink-v3-2 (`../research/finalist_repos/terminal-c1/snorkeldink-v3-2/algo_strategy.py`, historical workspace artifact) | Harvard variant | mixed | hardest | Added in K2 testing pass |
+| 5 | Lostkids/python-2l (`../research/finalist_repos/Terminal-Lostkids/python-2l/algo_strategy.py`, historical workspace artifact) | **LostKids** (APAC 3rd) — non-adaptive base | **0/2** | hardest | V-shape funnel-eater |
+| 6 | Lostkids/python-2l-aet (`../research/finalist_repos/Terminal-Lostkids/python-2l-aet/algo_strategy.py`, historical workspace artifact) | **LostKids** adaptive ("aet") | **10/10** | bar (Tier-3) | Hardest opponent Oracle reliably beats; λ=0.3 in VA regressed against this |
+| 7 | funnel_INTER (`../research/finalist_repos/Terminal-C1-Midwest-2022/funnel_INTER/algo_strategy.py`, historical workspace artifact) | **Midwest FUNNEL** ("Murphy's Lawyers", 5/24) | **10/10** | bar (Tier-3) | 723 lines — the largest opponent codebase |
+| 8 | Lostkids/python-2l-md (`../research/finalist_repos/Terminal-Lostkids/python-2l-md/algo_strategy.py`, historical workspace artifact) | LostKids medium-adaptive variant | 2/2 | informational | |
+| 9 | terminal_c1_gt/python-algo (`../research/finalist_repos/terminal_c1_gt/python-algo/`, historical workspace artifact) | **Georgia Tech** (Citadel team, wang5 base) | 2/2 | informational | Multi-strategy folder; uses one of `algo_strategy_wang*.py` at runtime |
+| 10 | frumblesnatch-v1 (`../research/finalist_repos/terminal-c1/frumblesnatch-v1/algo_strategy.py`, historical workspace artifact) | Season-1 public algo | 2/2 | informational | |
+| 11 | v13_second_ring (`../algos/v13_second_ring/algo_strategy.py`, historical workspace artifact) | Oracle's predecessor (still on the server, rating 1707) | **10/10** | regression floor | Dropping below this = Oracle got worse |
+| 12 | heuristic_v1 (`../algos/heuristic_v1/algo_strategy.py`, historical workspace artifact) | First in-house heuristic | **10/10** | bar (Tier-2) | Static defense + scout rush; trap-bug exposed Oracle here at T67-T68 |
+| 13 | heuristic_v2 (`../algos/heuristic_v2/algo_strategy.py`, historical workspace artifact) | More aggressive heuristic, 798 lines | informal | tournament | Used in `replays/bestof_heuristic_v2_*` runs |
+| 14 | [python-algo (starter)](../../C1GamesStarterKit-master/python-algo/algo_strategy.py) | Correlation One starter kit | **10/10** | bar (Tier-1, sanity) | Must win 100%; used as smoke test |
 
 ### 1.2 Server-only (untestable locally)
 
@@ -68,9 +68,9 @@ Snorkeldink and the live-ladder funnel family (`ameyg/funnel-rush-v6/v7/v8`,
 mechanic: **walls in y=14-20 channel attackers around Oracle's center
 turret cluster (x=11-16) into thinly-covered flanks (x ≤ 7 OR x ≥ 20)**. 88-100 % of HP loss in those games lands on those flank corners. This
 is the single unsolved structural weakness — see
-[oracle_pure_M1Lite_VD_upload/FUNNEL_COUNTER_PLAN.md](../oracle_pure_M1Lite_VD_upload/FUNNEL_COUNTER_PLAN.md)
+oracle_pure_M1Lite_VD_upload/FUNNEL_COUNTER_PLAN.md (`../oracle_pure_M1Lite_VD_upload/FUNNEL_COUNTER_PLAN.md`, historical workspace artifact)
 for the empirical signature and mechanical root cause. Variants VA, VC, and
-VD ([M1LITE_VARIANTS_FINAL_REPORT.md](../M1LITE_VARIANTS_FINAL_REPORT.md))
+VD (M1LITE_VARIANTS_FINAL_REPORT.md (`../M1LITE_VARIANTS_FINAL_REPORT.md`, historical workspace artifact))
 are the explicit attempts to address this.
 
 ---
@@ -80,9 +80,9 @@ are the explicit attempts to address this.
 **410 oracle replays total** (121 server-current + 289 archived) are
 organized one folder per source algo under `Ranked Replays/`. Layout and
 counts are documented in
-[Ranked Replays/ORACLE_REPLAYS.md](../Ranked%20Replays/ORACLE_REPLAYS.md);
+Ranked Replays/ORACLE_REPLAYS.md (`../Ranked%20Replays/ORACLE_REPLAYS.md`, historical workspace artifact);
 the machine-readable manifest is
-[Ranked Replays/ORACLE_REPLAYS_MANIFEST.json](../Ranked%20Replays/ORACLE_REPLAYS_MANIFEST.json).
+Ranked Replays/ORACLE_REPLAYS_MANIFEST.json (`../Ranked%20Replays/ORACLE_REPLAYS_MANIFEST.json`, historical workspace artifact).
 
 ### 2.1 Per-folder summary
 
@@ -131,7 +131,7 @@ the same source code under a different `algo_id`. Known historical IDs:
 ### 2.3 Provenance
 
 Original index files from the two earlier bulk-pull batches are preserved at
-[Ranked Replays/_provenance/](../Ranked%20Replays/_provenance/). They name
+Ranked Replays/_provenance/ (`../Ranked%20Replays/_provenance/`, historical workspace artifact). They name
 the historical batch each replay came from and were used to drive the
 deduplication pass that removed 58 duplicate match_ids when the two
 archives were merged.
@@ -180,7 +180,7 @@ Plays every pair twice (each side once); reports per-pair win-rate.
 games, substituting `Athena` for one of the players and measuring outcome
 delta. The full Phase-7 G11 result (47 replays / 30 distinct opponents,
 ELO 1100-1929) lives at
-[algos/athena_v3_planner/data/G11_RESULTS.md](../algos/athena_v3_planner/data/G11_RESULTS.md).
+algos/athena_v3_planner/data/G11_RESULTS.md (`../algos/athena_v3_planner/data/G11_RESULTS.md`, historical workspace artifact).
 Athena predicted 39W/8L (LB95 0.699) vs v13's actual 22W/25L (LB95 0.333)
 on that corpus — a +36.2 pp delta.
 
@@ -222,9 +222,8 @@ python3 tools/bulk_download_my_replays.py --algos 361589 361576 361577 361590 36
 
 ## 5. Related references
 
-- Oracle architecture: [oracle_pure_M1Lite_upload/REPORT.md](../oracle_pure_M1Lite_upload/REPORT.md)
-- Funnel-counter analysis (the unsolved problem): [oracle_pure_M1Lite_VD_upload/FUNNEL_COUNTER_PLAN.md](../oracle_pure_M1Lite_VD_upload/FUNNEL_COUNTER_PLAN.md)
-- M1Lite improvement-variant outcomes (VA / VB / VC / VD / VE): [M1LITE_VARIANTS_FINAL_REPORT.md](../M1LITE_VARIANTS_FINAL_REPORT.md)
-- Athena (separate planner-based algo) Phase-7 results: [algos/athena_v3_planner/FINAL_REPORT.md](../algos/athena_v3_planner/FINAL_REPORT.md)
-- Citadel live API + cookie auth: `~/.claude/projects/-Users-tahakhan-Documents-Work-Projects-CitadelTerminal/memory/citadel_live_api.md`
-- Finalist source-repo origin URLs: [research/finalist_repos/README.md](../research/finalist_repos/README.md)
+- Oracle architecture: oracle_pure_M1Lite_upload/REPORT.md (`../oracle_pure_M1Lite_upload/REPORT.md`, historical workspace artifact)
+- Funnel-counter analysis (the unsolved problem): oracle_pure_M1Lite_VD_upload/FUNNEL_COUNTER_PLAN.md (`../oracle_pure_M1Lite_VD_upload/FUNNEL_COUNTER_PLAN.md`, historical workspace artifact)
+- M1Lite improvement-variant outcomes (VA / VB / VC / VD / VE): M1LITE_VARIANTS_FINAL_REPORT.md (`../M1LITE_VARIANTS_FINAL_REPORT.md`, historical workspace artifact)
+- Athena (separate planner-based algo) Phase-7 results: algos/athena_v3_planner/FINAL_REPORT.md (`../algos/athena_v3_planner/FINAL_REPORT.md`, historical workspace artifact)
+- Finalist source-repo origin URLs: research/finalist_repos/README.md (`../research/finalist_repos/README.md`, historical workspace artifact)

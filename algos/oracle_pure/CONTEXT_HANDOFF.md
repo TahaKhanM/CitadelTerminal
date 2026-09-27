@@ -4,12 +4,7 @@
 **§16 contains the most recent and most important update — read it
 before assuming anything in §6 about M2 is current.**
 
-This is a context handoff from a previous Claude Code session whose
-context window was about to expire. Everything you need to make
-informed decisions about oracle_pure's improvement path is here.
-
-Total reading time: ~30 minutes. Worth it — saves you from repeating
-multi-day investigations whose conclusions are documented below.
+Historical development record for the oracle_pure search variants. Later sections supersede earlier proposals where stated.
 
 ---
 
@@ -294,7 +289,7 @@ User decision: ship G7 as M1-Lite; investigate G3 separately.
 ### M2 (current work) — IN IMPLEMENTATION
 Path-viability check + ALT-OUTSIDE SUPPORTS_BACK swap. See §6.
 Implementation prompt at `M2_IMPLEMENTATION_PROMPT.md`. Branch
-`oracle-pure-M2` (when shipped). The previous Claude session wrote the
+`oracle-pure-M2` (when shipped). The preceding iteration produced the
 prompt; a new session executes it.
 
 ---
@@ -353,7 +348,7 @@ The user flagged TWO peculiar 100-turn losses:
 - `m1_lite/inst3` vs `suchir-g/python-algo-baseline`
 - `m1_lite/inst3` vs `not-tnb/python-algo-tnb`
 
-Forensic analysis (3 separate Claude agents in parallel) revealed:
+A three-part forensic analysis revealed:
 **oracle's offense is being blocked by its OWN defensive components.**
 
 Mechanism (verified by replay frame-by-frame trace + code inspection):
@@ -472,7 +467,7 @@ Includes:
 - Branch `oracle-pure-M2`, no merge to main until live validation
 - Failure protocol (don't ship if any gate fails)
 
-A fresh Claude session should be able to execute the prompt without
+The implementation plan should be usable without
 reading anything else (it's fully self-contained). But if you're the
 new session and need to make decisions ABOUT the M2 plan, read
 PATH_VIABILITY_PLAN.md and CRITICAL_EVAL_v3.md (referenced below).

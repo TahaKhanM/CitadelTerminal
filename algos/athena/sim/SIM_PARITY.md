@@ -289,7 +289,7 @@ the floor cleared.
 |---|---|---|---|---|
 | Rust FAST single-core | ≥25,000 sims/s | **14.3 K** | 1.74× | Per-frame spatial bucket index for enemy structures so `fire_one_mobile`'s 54-tile struct scan becomes O(R²) ≈ 81 cells. SoA + NEON SIMD on the outer turret bbox filter (tried this session) is NOT the lever — see § Lever-trace. |
 | Rust FAST 8-core batch | ≥150,000 sims/s | **75 K on 10-thread** | 2.0× (8c) / 1.5× (10c) | Split `PathFinder` into immutable graph (`Arc<Graph>`) + per-sim mutable cache. Naive `Arc<PathFinder>` does NOT work — `clear_destroyed` invalidates pathfinder caches on every mid-sim wall death, so `Arc::make_mut` would CoW the full 30 KB pathfinder per death (4 × per sim on this fixture). |
-| Python FAST single-core | ≥1,500 sims/s | **376 sims/s** | 4.0× | mypyc + algorithmic refactors + `_fastsim.c` extension landed in commit `93d60c8` (parallel Claude session). Remaining 4× gap likely needs `fire_one_*` ported to C entirely (current C extension covers `system_attack_c` / `system_move_c` / `clear_destroyed_c` but the inner targeting loops are still mypyc-Python). |
+| Python FAST single-core | ≥1,500 sims/s | **376 sims/s** | 4.0× | mypyc + algorithmic refactors + `_fastsim.c` extension landed in commit `93d60c8`. Remaining 4× gap likely needs `fire_one_*` ported to C entirely (current C extension covers `system_attack_c` / `system_move_c` / `clear_destroyed_c` but the inner targeting loops are still mypyc-Python). |
 
 ### Lever-trace (2026-04-24)
 

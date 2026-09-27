@@ -10,9 +10,6 @@ Self-contained implementation plan. v3 fixes Citadel-competition alignment and p
 
 1. `CLAUDE.md` — project orientation. **Note explicitly: this is a SPECIAL competition with rule changes vs base-game Terminal. The shipped `C1GamesStarterKit-master/game-configs.json` is OUTDATED. The competition's real values come from the server at game start.**
 2. `docs/GAME_RULES.md`, `docs/UNITS_REFERENCE.md` — Citadel-specific rule deltas
-3. `~/.claude/projects/-Users-tahakhan-Documents-Work-Projects-CitadelTerminal/memory/MEMORY.md`
-4. `~/.claude/projects/-Users-tahakhan-Documents-Work-Projects-CitadelTerminal/memory/winning_architecture.md`
-5. `~/.claude/projects/-Users-tahakhan-Documents-Work-Projects-CitadelTerminal/memory/finalist_corpus.md`
 6. `research/finalist_repos/Terminal-Lostkids/python-2l-aet/algo_strategy.py`
 7. `research/finalist_repos/Terminal-C1-Midwest-2022/funnel_INTER/attack_method.py`
 8. `research/finalist_repos/terminal-c1/snorkeldink-v3-1/adaptive_opening.py`
@@ -144,7 +141,7 @@ FAST single-core ≥25 K (current 14.3 K), Rust FAST 8-core ≥150 K
 TARGETS. Promote back to DONE only when all three floors are crossed
 on two consecutive bench runs on `mid_game_108_struct_5_mob`.
 
-Authoritative parity document: [`algos/athena/sim/SIM_PARITY.md`](../algos/athena/sim/SIM_PARITY.md) —
+Authoritative parity document: [`algos/athena/sim/SIM_PARITY.md`](../../algos/athena/sim/SIM_PARITY.md) —
 supersedes the old ERROR_BANDS.md (deleted).
 
 Final C-tight-coherent gate (passing):

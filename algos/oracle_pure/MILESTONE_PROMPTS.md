@@ -1,4 +1,4 @@
-# Milestone Prompts — oracle_pure improvement plan
+# oracle_pure milestone plan
 
 > **STATUS UPDATE (2026-04-26)**:
 > - **M1 as originally specified (G7+G3) was REJECTED** by Tier A 10/10
@@ -8,14 +8,11 @@
 >   `M1_LITE_SHIP_AND_G3_INVESTIGATE.md`.
 > - **G3 is on a separate investigation track** — see Part 2 of
 >   `M1_LITE_SHIP_AND_G3_INVESTIGATE.md` for the G3-Additive proposed fix.
-> - **M2-M5 prompts below are unchanged in goal** but should:
+> - **M2-M5 milestones below are unchanged in goal** but should:
 >   - Treat M1-Lite (not M1) as the foundation
 >   - Recognize that G3 may not be available; G2 (M2) may underperform without it
 
-This file contains 5 self-contained prompts, one per milestone. Each prompt
-is complete enough to give to a fresh Claude session without additional
-context. Each milestone produces a NEW upload folder for live testing and
-must pass strict local validation before being shipped.
+This historical plan records five milestones and their validation criteria. Results and acceptance decisions are recorded separately.
 
 The 8 fixes (G1-G8) are described in detail in `REVISED_IMPROVEMENT_PLAN.md`
 and the dependency analysis is in `FINAL_CRITICAL_EVAL.md`. Read those
@@ -145,7 +142,7 @@ remains the live algo. Document why in the failed milestone's results.
 
 ---
 
-## PROMPT — Milestone 1: Foundation (G7 + G3)
+## Milestone 1: Foundation (G7 + G3)
 
 You are implementing **Milestone 1** of the oracle_pure improvement plan.
 This milestone ships TWO fixes with near-zero regression risk:
@@ -263,7 +260,7 @@ If validation passes:
 
 ---
 
-## PROMPT — Milestone 2: Sampling (G8 + G2)
+## Milestone 2: Sampling (G8 + G2)
 
 You are implementing **Milestone 2**. **M1-Lite must have passed local
 validation AND live ladder confirmation** (≥10 ranked matches without
@@ -345,7 +342,7 @@ Document which scenario applies in MILESTONE_M2_RESULTS.md.
 
 ---
 
-## PROMPT — Milestone 3: Defense templates (G1 + G5)
+## Milestone 3: Defense templates (G1 + G5)
 
 You are implementing **Milestone 3**. **M1 + M2 must have passed.**
 This is the **highest-risk milestone** — both fixes add new defense
@@ -437,7 +434,7 @@ This milestone ships:
 
 ---
 
-## PROMPT — Milestone 4: Compute scaling (G4)
+## Milestone 4: Compute scaling (G4)
 
 You are implementing **Milestone 4**. **M1 must have passed.** M2 + M3
 preferred but optional (M4 builds on M1's G7 freed time).
@@ -485,7 +482,7 @@ This milestone ships:
 
 ---
 
-## PROMPT — Milestone 5: Behavioral (G6) — OPTIONAL
+## Milestone 5: Behavioral (G6) — OPTIONAL
 
 You are implementing **Milestone 5** — the OPTIONAL behavioral fix.
 **M1 + M2 must have passed.** **M3 strongly preferred** (G6 needs

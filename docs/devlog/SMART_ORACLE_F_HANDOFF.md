@@ -1,9 +1,9 @@
-# Smart Oracle Lineage — Session Handoff
+# Smart Oracle development record
 
 **Date:** 2026-04-27
 **Session goal:** build a funnel-aware oracle algo on top of VD baseline; iterate to a classifier-gated combined algo on top of IS6.
 
-This document is the entry point for the next Claude Code session. It summarises every artifact produced this session, every empirical result that drove the design, and the current ship state.
+Historical record of the artifacts, measurements and release decisions from 27 April 2026.
 
 ---
 
@@ -123,11 +123,11 @@ Crashes: 0. Timeouts: 0. Per-turn wall-clock: 0.1-5.5s (search budget 11s; engin
 
 ## Live-ladder analysis (Citadel Spring 2026 Europe, comp_id=1338, team Wick)
 
-Pulled via Claude in Chrome from `terminal.c1games.com/api/game/algo/{id}/matches` and `/api/game/replayexpanded/{match_id}`. **All raw analysis files saved at:**
+Pulled through the authenticated browser from `terminal.c1games.com/api/game/algo/{id}/matches` and `/api/game/replayexpanded/{match_id}`. **All raw analysis files saved at:**
 
-- [data/smart_oracle_vd_common_opp_analysis.md](data/smart_oracle_vd_common_opp_analysis.md) — per-replay common-opponent analysis for smart_oracle_vd vs the 4 oracle siblings (IS5, IS6, M1Lite, VD)
-- [data/oracle_full_pairwise_analysis.md](data/oracle_full_pairwise_analysis.md) — full pairwise comparison of all 5 oracle variants on shared opponent algos (76 unique replays, ranking by per-opponent head-to-head verdicts)
-- [data/IS6_smart_compatibility.md](data/IS6_smart_compatibility.md) — code-level compatibility analysis of IS6 + smart_oracle_vd merge
+- [data/smart_oracle_vd_common_opp_analysis.md](../../data/smart_oracle_vd_common_opp_analysis.md) — per-replay common-opponent analysis for smart_oracle_vd vs the 4 oracle siblings (IS5, IS6, M1Lite, VD)
+- [data/oracle_full_pairwise_analysis.md](../../data/oracle_full_pairwise_analysis.md) — full pairwise comparison of all 5 oracle variants on shared opponent algos (76 unique replays, ranking by per-opponent head-to-head verdicts)
+- [data/IS6_smart_compatibility.md](../../data/IS6_smart_compatibility.md) — code-level compatibility analysis of IS6 + smart_oracle_vd merge
 
 ### Key live findings
 
@@ -162,7 +162,7 @@ Pulled via Claude in Chrome from `terminal.c1games.com/api/game/algo/{id}/matche
 
 ---
 
-## Next-Claude actions / future work
+## Follow-up investigations / future work
 
 ### Immediate (recommended)
 
@@ -175,7 +175,7 @@ Pulled via Claude in Chrome from `terminal.c1games.com/api/game/algo/{id}/matche
 ### Hardening (deferred)
 
 - **Single-wave killshot detector.** smart_oracle_F's classifier has a 4-turn cold start. aa0's python-algo killshots land in 1-2 turns from a single spawn — by the time the classifier flips SINGLE, we've lost 30+ HP. Add a separate detector that fires on a single high-magnitude breach event regardless of history.
-- **Re-validate VD's VC removal.** smart_oracle_F's VD-beating performance is partially explained by VD's VC weakness on `pipmy/Redemption`. Worth re-checking whether VC could be re-added with a guard (e.g. only fire VC when classifier=MULTI). Saved in [data/IS6_smart_compatibility.md](data/IS6_smart_compatibility.md) §3.
+- **Re-validate VD's VC removal.** smart_oracle_F's VD-beating performance is partially explained by VD's VC weakness on `pipmy/Redemption`. Worth re-checking whether VC could be re-added with a guard (e.g. only fire VC when classifier=MULTI). Saved in [data/IS6_smart_compatibility.md](../../data/IS6_smart_compatibility.md) §3.
 
 ### Don't do
 
@@ -209,7 +209,7 @@ cd smart_oracle_F_upload
 python3 backtest_classifier.py /path/to/replay.replay [--brief|--our-side p1|p2]
 ```
 
-### Live-ladder API workflow (via Claude in Chrome)
+### Live-ladder API workflow (through the authenticated browser)
 
 ```javascript
 // In browser console at terminal.c1games.com (already authenticated):

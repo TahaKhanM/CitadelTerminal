@@ -1,5 +1,7 @@
 # Citadel Terminal
 
+[![verify](https://github.com/TahaKhanM/CitadelTerminal/actions/workflows/verify.yml/badge.svg?branch=main)](https://github.com/TahaKhanM/CitadelTerminal/actions/workflows/verify.yml)
+
 A tournament game agent that combines Python search with a Rust combat simulator for [Correlation One's Terminal](https://terminal.c1games.com/). It compares attack and defence plans against representative opponent responses within an 11-second search budget.
 
 The simulator is the core of the project. Fast rollouts let the agent compare more plans, but movement, targeting and floating-point behaviour must still agree with the Java game engine. The Rust implementation exposes combat simulation to Python through PyO3.
