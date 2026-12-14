@@ -72,31 +72,15 @@ class AlgoStrategy(gamelib.AlgoCore):
         self.turn_observer = TurnObserver(self_player_id=1)
         self._observation_context = None
         self.recent_breaches: List[Tuple[int, int]] = []
-        # smart_oracle_F: classify the opponent each turn so we know when
-        # to engage the funnel response (only against single_archetype
-        # attackers — see VARIANT_SMART_ORACLE_F_REPORT.md).
         self.opp_classifier = OpponentClassifier(self_player_id=1)
-        self._opp_classifier_turn_advanced_for: int = -1
-        self._turn_count = 0
-        self._fallback_count = 0
-        self._sim_rs_status = "unknown"
 
-    # ------------------------------------------------------------------
-    # Game start
-    # ------------------------------------------------------------------
     def on_game_start(self, config):
         self.config = config
 
-        # Eager-load sim_rs to surface load issues early.
-        try:
-            from oracle_core import sim_eval
+        from oracle_core import sim_eval
 
-            sim_eval._get_sim_rs()
-            self._sim_rs_status = sim_eval._SIM_RS_LOAD_PATH
-            gamelib.debug_write(f"Simulator backend: {self._sim_rs_status}")
-        except Exception as e:
-            gamelib.debug_write(f"[smart_oracle_F2] sim_rs probe failed: {e!r}")
-            self._sim_rs_status = "failed"
+        sim_eval._get_sim_rs()
+        gamelib.debug_write(f"Simulator backend: {sim_eval._SIM_RS_LOAD_PATH}")
 
         # Load opponent prior (offline-trained from 427 ranked replays).
         prior_path = os.path.join(_HERE, "data", "opp_model_priors.json")
@@ -113,57 +97,21 @@ class AlgoStrategy(gamelib.AlgoCore):
             gamelib.debug_write(f"[smart_oracle_F2] opp_model init failed: {e!r}")
             self.opp_model = OpponentModel(rng_seed=42)
 
-        gamelib.debug_write("[smart_oracle_F2] on_game_start complete")
-
-    # ------------------------------------------------------------------
-    # Turn loop
-    # ------------------------------------------------------------------
     def on_turn(self, turn_state):
-        self._turn_count += 1
         disarm = _arm_watchdog(TURN_WATCHDOG_S)
-        gs = None
-        used_fallback = False
 
         try:
             gs = gamelib.GameState(self.config, turn_state)
             gs.suppress_warnings(True)
             self._begin_turn_observation(gs)
 
-            # smart_oracle_F: advance the opponent classifier window for
-            # the previous completed turn, then classify. The classifier
-            # consumes spawn events in on_action_frame; here we flush the
-            # turn into the rolling window. _opp_classifier_turn_advanced_for
-            # is an idempotency guard — on_turn could in theory be called
-            # twice for the same turn if the watchdog fires partway through.
-            cur_turn = int(gs.turn_number)
-            if cur_turn != self._opp_classifier_turn_advanced_for:
-                try:
-                    self.opp_classifier.advance_turn()
-                except Exception as e:
-                    gamelib.debug_write(f"[smart_oracle_F2] opp_classifier advance failed: {e!r}")
-                self._opp_classifier_turn_advanced_for = cur_turn
-            opp_archetype = None
-            try:
-                opp_archetype = self.opp_classifier.classify()
-            except Exception as e:
-                gamelib.debug_write(f"[smart_oracle_F2] opp_classifier classify failed: {e!r}")
-
-            # Only narrow the search when both launch and breach locations concentrate.
-            funnel_raw = detect_funnel_target(self.recent_breaches)
-            funnel_target = None
-            if funnel_raw is not None and opp_archetype == ARCHETYPE_SINGLE:
-                funnel_target = funnel_raw
-                gamelib.debug_write(
-                    f"[smart_oracle_F2] FUNNEL ENGAGED → {funnel_target} "
-                    f"(opp_archetype={opp_archetype}, "
-                    f"recent_breaches={list(self.recent_breaches)[-6:]})"
-                )
-            elif funnel_raw is not None:
-                gamelib.debug_write(
-                    f"[smart_oracle_F2] FUNNEL detected but GATED → "
-                    f"raw={funnel_raw} opp_archetype={opp_archetype} "
-                    f"(response disabled — opp is not single_archetype)"
-                )
+            # Both the launch sites and the observed breaches must concentrate.
+            archetype = self.opp_classifier.classify()
+            funnel_target = (
+                detect_funnel_target(self.recent_breaches)
+                if archetype == ARCHETYPE_SINGLE
+                else None
+            )
 
             result = search(
                 gs,
@@ -178,57 +126,28 @@ class AlgoStrategy(gamelib.AlgoCore):
                 max_plans=2500,
                 recent_breaches=self.recent_breaches[-6:],
                 funnel_target=funnel_target,
-                debug_log=lambda m: gamelib.debug_write(m),
+                debug_log=gamelib.debug_write,
             )
 
-            # Apply best plan
             report = apply_to_game_state(result.best_plan, gs, self.config)
             tel = result.telemetry
             gamelib.debug_write(
-                f"[smart_oracle_F2] turn={gs.turn_number} "
-                f"best={result.best_plan.name} score={tel.best_score:.1f} "
-                f"cands={tel.candidates_total} "
-                f"eval1={tel.candidates_evaluated_phase1} "
-                f"eval2={tel.candidates_evaluated_phase2} "
-                f"sims={tel.sims_run} "
-                f"d2={tel.used_depth2} "
-                f"opp_arch={opp_archetype} "
-                f"funnel_raw={funnel_raw} "
-                f"funnel_engaged={tel.funnel_target} "
-                f"opp_p1={tel.opp_samples_after_filter_phase1} "
-                f"opp_p2={tel.opp_samples_after_filter_phase2} "
-                f"wall={tel.wall_clock_s:.2f}s "
-                f"applied={report}"
+                f"[F2] turn={gs.turn_number} plan={result.best_plan.name} "
+                f"score={tel.best_score:.1f} sims={tel.sims_run} "
+                f"screened={tel.candidates_evaluated_phase1}/{tel.candidates_total} "
+                f"reranked={tel.candidates_evaluated_phase2} depth2={tel.used_depth2} "
+                f"funnel={funnel_target} wall={tel.wall_clock_s:.2f}s applied={report}"
             )
-            # Log top-3 plans for telemetry quality
-            top_str = ", ".join(f"{n}({s:.0f})" for n, s, _ in tel.top_n[:3])
-            gamelib.debug_write(f"[smart_oracle_F2]  top3: {top_str}")
-
             gs.submit_turn()
             return
         except _TurnTimeout:
-            gamelib.debug_write(
-                f"[smart_oracle_F2] WATCHDOG fired @ {TURN_WATCHDOG_S}s - using safe fallback"
-            )
-            used_fallback = True
-        except Exception as e:
-            gamelib.debug_write(
-                f"[smart_oracle_F2] on_turn exception: {e!r}\n{traceback.format_exc()}"
-            )
-            used_fallback = True
+            gamelib.debug_write(f"[F2] WATCHDOG fired after {TURN_WATCHDOG_S}s")
+        except Exception:
+            gamelib.debug_write(f"[F2] on_turn exception: {traceback.format_exc()}")
         finally:
             disarm()
+        self._safe_fallback(turn_state)
 
-        if used_fallback:
-            self._fallback_count += 1
-            self._safe_fallback(turn_state)
-            gamelib.debug_write(
-                f"[smart_oracle_F2] fallback count={self._fallback_count}/{self._turn_count}"
-            )
-
-    # ------------------------------------------------------------------
-    # Submit a simple legal turn if search fails.
-    # ------------------------------------------------------------------
     def _safe_fallback(self, turn_state):
         """Place corner turrets and launch available scouts from the centre."""
         try:
@@ -276,6 +195,7 @@ class AlgoStrategy(gamelib.AlgoCore):
                 sig=self.turn_observer.snapshot(),
             )
         self.turn_observer.reset()
+        self.opp_classifier.advance_turn()
         self._observation_context = (
             turn,
             float(game_state.get_resource(MP_RES)),
@@ -283,48 +203,30 @@ class AlgoStrategy(gamelib.AlgoCore):
             len(self.recent_breaches),
         )
 
-    # ------------------------------------------------------------------
-    # Action-frame tracking
-    # ------------------------------------------------------------------
     def on_action_frame(self, turn_string):
         try:
             frame = json.loads(turn_string)
         except Exception:
             return
 
-        # Track opp deploys for the opp model (live update).
-        try:
-            self.turn_observer.consume(frame)
-        except Exception:
-            pass
-
-        # smart_oracle_F: feed the same opp-spawn data into the archetype
-        # classifier. consume_frame is idempotent across repeated frames
-        # of the same spawn (we accumulate into _current and dedup on
-        # advance_turn at end of action phase).
-        try:
-            self.opp_classifier.consume_frame(frame)
-        except Exception:
-            pass
-
-        # Track breaches against us.
-        try:
-            events = frame.get("events", {}) or {}
-            for b in events.get("breach", []) or []:
-                if not b or len(b) < 5:
-                    continue
-                loc, _dmg, _utype, _uid, owner = b[:5]
-                if int(owner) != 2:
-                    continue  # only count opp breaches against us
-                try:
-                    x, y = int(loc[0]), int(loc[1])
-                except Exception:
-                    continue
-                self.recent_breaches.append((x, y))
-                if len(self.recent_breaches) > 32:
-                    self.recent_breaches.pop(0)
-        except Exception:
-            pass
+        if not isinstance(frame, dict):
+            return
+        for consume in (self.turn_observer.consume, self.opp_classifier.consume_frame):
+            try:
+                consume(frame)
+            except (TypeError, ValueError, IndexError, KeyError, AttributeError):
+                continue
+        events = frame.get("events")
+        if not isinstance(events, dict) or not isinstance(events.get("breach"), list):
+            return
+        for breach in events["breach"]:
+            try:
+                location, _, _, _, owner = breach[:5]
+                if int(owner) == 2:
+                    self.recent_breaches.append((int(location[0]), int(location[1])))
+            except (TypeError, ValueError, IndexError, KeyError):
+                continue
+        del self.recent_breaches[:-32]
 
 
 if __name__ == "__main__":

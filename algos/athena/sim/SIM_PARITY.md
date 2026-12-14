@@ -12,7 +12,7 @@ The comparison requires equal frame counts. The following 19 columns must match 
 
 The two mobile lists, damage and self-destruction allow residual differences on fewer than 1% of frames. Multiple differing fields on the same frame count once. The tolerance reflects sensitivity to Java collection order. The automated check measures frequency and cannot establish the cause of a difference. The full command also checks a historical throughput threshold of 50 turns/s, so machine load can affect the exit status.
 
-Two local games in [December 2026](../../../docs/verification/2026-12-14.json) covered 2,540 frames with zero differing fields. The [April comparison](../../../research/A3_EVIDENCE.md) used a separate set of 23 ranked matches. It recorded 87,677 frames with exact agreement in the 19 strict columns. The old validator summed differences by column and recorded 262 residual differences. The original ranked corpus is unavailable here.
+Two local games in [December 2026](../../../docs/verification/2026-12-14.json) covered 2,540 frames with zero differing fields. The [April comparison](../../../docs/verification/replay_metrics.md) used a separate set of 23 ranked matches. It recorded 87,677 frames with exact agreement in the 19 strict columns. The old validator summed differences by column and recorded 262 residual differences. The original ranked corpus is unavailable here.
 
 ## Synthetic checks
 

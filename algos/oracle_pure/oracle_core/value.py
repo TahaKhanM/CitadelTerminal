@@ -120,15 +120,11 @@ def evaluate(
     """
     if weights is None:
         weights = VALUE_WEIGHTS
-    opp_player = 2 if my_player == 1 else 1
-
-    # ---- HP differential ----
-    if my_player == 1:
-        my_hp = float(state_dict.get("p1", {}).get("hp", 0))
-        opp_hp = float(state_dict.get("p2", {}).get("hp", 0))
-    else:
-        my_hp = float(state_dict.get("p2", {}).get("hp", 0))
-        opp_hp = float(state_dict.get("p1", {}).get("hp", 0))
+    opp_player = 3 - my_player
+    side_key, opp_key = f"p{my_player}", f"p{opp_player}"
+    own = state_dict.get(side_key, {})
+    opponent = state_dict.get(opp_key, {})
+    my_hp, opp_hp = float(own.get("hp", 0)), float(opponent.get("hp", 0))
     hp_term = weights["hp"] * (my_hp - opp_hp)
 
     # ---- Structure value differential ----
@@ -137,16 +133,8 @@ def evaluate(
     struct_term = weights["struct"] * (my_struct - opp_struct)
 
     # ---- Resource differential (saturating) ----
-    if my_player == 1:
-        my_sp = float(state_dict.get("p1", {}).get("sp", 0))
-        my_mp = float(state_dict.get("p1", {}).get("mp", 0))
-        opp_sp = float(state_dict.get("p2", {}).get("sp", 0))
-        opp_mp = float(state_dict.get("p2", {}).get("mp", 0))
-    else:
-        my_sp = float(state_dict.get("p2", {}).get("sp", 0))
-        my_mp = float(state_dict.get("p2", {}).get("mp", 0))
-        opp_sp = float(state_dict.get("p1", {}).get("sp", 0))
-        opp_mp = float(state_dict.get("p1", {}).get("mp", 0))
+    my_sp, opp_sp = float(own.get("sp", 0)), float(opponent.get("sp", 0))
+    my_mp, opp_mp = float(own.get("mp", 0)), float(opponent.get("mp", 0))
     sp_term = weights["resource_sp"] * (_saturating_resource(my_sp) - _saturating_resource(opp_sp))
     mp_term = weights["resource_mp"] * (_saturating_resource(my_mp) - _saturating_resource(opp_mp))
 
@@ -171,13 +159,13 @@ def evaluate(
         and int(s.get("type_idx", -1)) == SUPPORT_IDX
         and bool(s.get("upgraded", False))
     )
-    my_scouts_alive = sum(
+    surviving_mobiles = sum(
         1
         for m in state_dict.get("mobiles", [])
         if int(m.get("player", 0)) == my_player
         and int(m.get("type_idx", -1)) in (3, 4, 5)  # any mobile
     )
-    syn_term = weights["support_shield_synergy"] * upg_supports * min(my_scouts_alive, 8)
+    syn_term = weights["support_shield_synergy"] * upg_supports * min(surviving_mobiles, 8)
 
     return float(hp_term + struct_term + sp_term + mp_term + breach_term + syn_term)
 

@@ -18,6 +18,6 @@ The [December run](verification/2026-12-14.json) used a release build of the PyO
 
 ## Evidence limits
 
-The offline prior groups every replay in the zero-breach band. Outside this band, decisions rely on current-match observations and synthetic responses. The [experimental prior](../algos/oracle_pure/README.md) trades a richer context for fewer observations per bucket. [Shared-opponent results](../data/oracle_full_pairwise_analysis.md) illustrate why a strong local result can change when the opponent mix changes.
+The offline prior groups every replay in the zero-breach band. Outside this band, decisions rely on current-match observations and synthetic responses. The [experimental prior](../algos/oracle_pure/README.md) trades a richer context for fewer observations per bucket. [Shared-opponent results](research/competition/oracle_full_pairwise_analysis.md) illustrate why a strong local result can change when the opponent mix changes.
 
 The [earlier development reports](https://github.com/TahaKhanM/CitadelTerminal/tree/eb6918161cad92c91e05f4069480e8cf7adeedff/docs/devlog) contain exploratory comparisons and rejected variants. Several predate the corrected outcome parser. Only a prospective comparison with frozen opponent and seed selection can estimate performance on that population.

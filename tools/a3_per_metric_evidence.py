@@ -197,7 +197,7 @@ def main() -> int:
     print("## Cross-reference to frame-level validator\n")
     print("These checks compare game totals. Run the frame validator on the same "
           "replays to locate individual differences. See "
-          "[comparison rules](../algos/athena/sim/SIM_PARITY.md).")
+          "[comparison rules](../../algos/athena/sim/SIM_PARITY.md).")
     return 0 if total_fails == 0 else 1
 
 

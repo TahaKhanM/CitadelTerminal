@@ -93,37 +93,24 @@ def evaluate(
         my_player: 1 or 2.
         weights: optional override.
         prev_breaches_*: breach counts before action phase.
-        pre_state_dict: VA — pre-sim state for waste-MP penalty.
-        defense_viability: VB — sim-probe result (0..PROBE_SCOUT_COUNT).
+        pre_state_dict: Pre-simulation state for waste-MP penalty.
+        defense_viability: Probe result (0..PROBE_SCOUT_COUNT).
     """
     if weights is None:
         weights = VALUE_WEIGHTS
-    opp_player = 2 if my_player == 1 else 1
-    side_key = "p1" if my_player == 1 else "p2"
-    opp_key = "p2" if my_player == 1 else "p1"
-
-    if my_player == 1:
-        my_hp = float(state_dict.get("p1", {}).get("hp", 0))
-        opp_hp = float(state_dict.get("p2", {}).get("hp", 0))
-    else:
-        my_hp = float(state_dict.get("p2", {}).get("hp", 0))
-        opp_hp = float(state_dict.get("p1", {}).get("hp", 0))
+    opp_player = 3 - my_player
+    side_key, opp_key = f"p{my_player}", f"p{opp_player}"
+    own = state_dict.get(side_key, {})
+    opponent = state_dict.get(opp_key, {})
+    my_hp, opp_hp = float(own.get("hp", 0)), float(opponent.get("hp", 0))
     hp_term = weights["hp"] * (my_hp - opp_hp)
 
     my_struct = _structure_value_per_side(state_dict, my_player)
     opp_struct = _structure_value_per_side(state_dict, opp_player)
     struct_term = weights["struct"] * (my_struct - opp_struct)
 
-    if my_player == 1:
-        my_sp = float(state_dict.get("p1", {}).get("sp", 0))
-        my_mp = float(state_dict.get("p1", {}).get("mp", 0))
-        opp_sp = float(state_dict.get("p2", {}).get("sp", 0))
-        opp_mp = float(state_dict.get("p2", {}).get("mp", 0))
-    else:
-        my_sp = float(state_dict.get("p2", {}).get("sp", 0))
-        my_mp = float(state_dict.get("p2", {}).get("mp", 0))
-        opp_sp = float(state_dict.get("p1", {}).get("sp", 0))
-        opp_mp = float(state_dict.get("p1", {}).get("mp", 0))
+    my_sp, opp_sp = float(own.get("sp", 0)), float(opponent.get("sp", 0))
+    my_mp, opp_mp = float(own.get("mp", 0)), float(opponent.get("mp", 0))
     sp_term = weights["resource_sp"] * (_saturating_resource(my_sp) - _saturating_resource(opp_sp))
     mp_term = weights["resource_mp"] * (_saturating_resource(my_mp) - _saturating_resource(opp_mp))
 
@@ -146,14 +133,14 @@ def evaluate(
         and int(s.get("type_idx", -1)) == SUPPORT_IDX
         and bool(s.get("upgraded", False))
     )
-    my_scouts_alive = sum(
+    surviving_mobiles = sum(
         1
         for m in state_dict.get("mobiles", [])
         if int(m.get("player", 0)) == my_player and int(m.get("type_idx", -1)) in (3, 4, 5)
     )
-    syn_term = weights["support_shield_synergy"] * upg_supports * min(my_scouts_alive, 8)
+    syn_term = weights["support_shield_synergy"] * upg_supports * min(surviving_mobiles, 8)
 
-    # VA: Wasted-MP penalty
+    # Penalise spending that caused little damage.
     waste_term = 0.0
     if pre_state_dict is not None:
         pre_my_mp = float(pre_state_dict.get(side_key, {}).get("mp", 0))
@@ -170,7 +157,7 @@ def evaluate(
             unjustified = max(0.0, mp_spent_self - weights.get("waste_k", 1.0) * damage_caused)
             waste_term = -weights.get("waste_w", 5.0) * unjustified
 
-    # VB: Trap penalty
+    # Penalise routes blocked by our own layout.
     trap_term = 0.0
     if defense_viability is not None:
         from .viability_probe import PROBE_SCOUT_COUNT

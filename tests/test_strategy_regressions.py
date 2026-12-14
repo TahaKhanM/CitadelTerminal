@@ -41,6 +41,17 @@ def empty_state():
 
 
 class StrategyTests(unittest.TestCase):
+    def test_candidate_mutations_leave_parent_state_unchanged(self):
+        state = empty_state()
+        state["structures"].append({"xy": [4, 10]})
+        state["mobiles"].append({"xy": [6, 9], "spawn_xy": [6, 7]})
+        child = search_module._fast_copy_state(state)
+        self.assertEqual(child, state)
+        for group, field in (("structures", "xy"), ("mobiles", "xy"), ("mobiles", "spawn_xy")):
+            self.assertIsNot(child[group][0][field], state[group][0][field])
+        for side in ("p1", "p2"):
+            self.assertIsNot(child[side], state[side])
+
     def test_removal_penalty_is_local_and_order_independent(self):
         normal = {"player": 1, "type_idx": 2, "hp": 60, "upgraded": False}
         removed = {"player": 1, "type_idx": 0, "hp": 60, "upgraded": False, "turn_start_removal": 1}

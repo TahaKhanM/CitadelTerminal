@@ -85,7 +85,7 @@ Triggered (in the SelfDestructSystem frame-step) when a mobile has `finished_nav
 
 ### Pathing recomputation
 
-The engine keeps **four persistent `PathFinder` instances, one per target edge** (`TOP_LEFT`, `TOP_RIGHT`, `BOTTOM_LEFT`, `BOTTOM_RIGHT`). Each holds a 28×28 state array (`INVALID / OPEN / WALL`), `pathlength`, `idealness`, and `parentDirection`. Walls update these incrementally via `put(x,y)` on spawn and `remove(x,y)` on death; a wall death invalidates all non-edge `OPEN` cells globally on the affected pathfinder, which are then re-validated lazily inside `getStep` on the next call. The net effect is identical to "every unit re-evaluates its route from its current position the next step after a wall dies", but the mechanism is incremental and lazy, not per-step full recompute. See `research/engine_decompiled/PATHFINDER_SPEC.md` for the bit-exact port.
+The engine keeps **four persistent `PathFinder` instances, one per target edge** (`TOP_LEFT`, `TOP_RIGHT`, `BOTTOM_LEFT`, `BOTTOM_RIGHT`). Each holds a 28×28 state array (`INVALID / OPEN / WALL`), `pathlength`, `idealness`, and `parentDirection`. Walls update these incrementally via `put(x,y)` on spawn and `remove(x,y)` on death; a wall death invalidates all non-edge `OPEN` cells globally on the affected pathfinder, which are then re-validated lazily inside `getStep` on the next call. The net effect is identical to "every unit re-evaluates its route from its current position the next step after a wall dies", but the mechanism is incremental and lazy, not per-step full recompute. See [the pathfinding notes](../research/engine/PATHFINDER_SPEC.md) for the bit-exact port.
 
 ## Shielding during action phase
 

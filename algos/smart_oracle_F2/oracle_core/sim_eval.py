@@ -8,22 +8,7 @@ from copy import deepcopy
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
 
-UNIT_NAME_TO_IDX: Dict[str, int] = {
-    # canonical Citadel-rename names
-    "WALL": 0,
-    "SUPPORT": 1,
-    "TURRET": 2,
-    "SCOUT": 3,
-    "DEMOLISHER": 4,
-    "INTERCEPTOR": 5,
-    # pre-rename shorthands
-    "FF": 0,
-    "EF": 1,
-    "DF": 2,
-    "PI": 3,
-    "EI": 4,
-    "SI": 5,
-}
+from .state_adapter import _SHORTHAND_TO_IDX as UNIT_NAME_TO_IDX
 
 
 def _normalize_unit(unit: Union[int, str]) -> int:
@@ -33,11 +18,6 @@ def _normalize_unit(unit: Union[int, str]) -> int:
     if s not in UNIT_NAME_TO_IDX:
         raise ValueError(f"Unknown unit name: {unit!r}")
     return UNIT_NAME_TO_IDX[s]
-
-
-# ---------------------------------------------------------------------------
-# State serializers (Python SimState <-> Rust dict)
-# ---------------------------------------------------------------------------
 
 
 def py_state_to_dict(state) -> Dict[str, Any]:
@@ -79,10 +59,6 @@ def py_state_to_dict(state) -> Dict[str, Any]:
         ],
     }
 
-
-# ---------------------------------------------------------------------------
-# Lazy sim_rs import (so unit tests that don't need sim still import)
-# ---------------------------------------------------------------------------
 
 _SIM_RS = None
 _SIM_RS_TRIED = False
@@ -217,11 +193,6 @@ def evaluate_action_phase(
         "breaches_opp": int(breaches_opp),
         "wall_clock_ms": (time.perf_counter() - t0) * 1000.0,
     }
-
-
-# ---------------------------------------------------------------------------
-# Helpers
-# ---------------------------------------------------------------------------
 
 
 def _apply_deploys_inplace(

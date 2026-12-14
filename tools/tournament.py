@@ -10,7 +10,7 @@ Usage:
     python3 tools/tournament.py <algo_1> <algo_2> [algo_3 ...] [--workers=auto]
     python3 tools/tournament.py algos/v1 algos/v2 algos/v3
 
-See docs/workflow/LOCAL_TESTING.md for the match protocol.
+See docs/LOCAL_TESTING.md for the match protocol.
 """
 
 import json

@@ -51,10 +51,10 @@ python tools/evaluate.py algos/smart_oracle_F2 --n 1 --workers 1 \
   --replace-opponents --opponents C1GamesStarterKit-master/python-algo
 ```
 
-Every engine process gets a private copy of the [competition config](configs/competition-game-configs.json). Each evaluation writes its own replay directory and JSON report. [Local testing](docs/workflow/LOCAL_TESTING.md) covers replay validation and benchmarks.
+Every engine process gets a private copy of the [competition config](configs/competition-game-configs.json). Each evaluation writes its own replay directory and JSON report. [Local testing](docs/LOCAL_TESTING.md) covers replay validation and benchmarks.
 
 ## Competition context
 
-Team Wick was **TAHA and Rham**. Muhammad Taha worked on the search, simulator integration and replay tooling. A [reconstructed snapshot](data/CITADEL_LEADERBOARD.md) on 26 April 2026 put Wick fifth by observed team peak rating with the earlier Oracle agent. The snapshot predates the deadline and cannot establish final placement.
+Team Wick was **TAHA and Rham**. Muhammad Taha worked on the search, simulator integration and replay tooling. A [reconstructed snapshot](docs/research/competition/CITADEL_LEADERBOARD.md) on 26 April 2026 put Wick fifth by observed team peak rating with the earlier Oracle agent. The snapshot predates the deadline and cannot establish final placement.
 
 The [competition-era revision](https://github.com/TahaKhanM/CitadelTerminal/tree/ce2142efe5c516f759410b3178bfe30907224377) predates the [correctness changes](docs/ENGINEERING_REVIEW.md) on this branch. The engine, starter agent and game library come from [Correlation One’s starter kit](https://github.com/correlation-one/C1GamesStarterKit) and remain subject to its [licence](C1GamesStarterKit-master/License.md), including restrictions on commercial use.

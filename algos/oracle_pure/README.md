@@ -11,4 +11,6 @@ python algos/oracle_pure/tests/test_components.py
 python algos/oracle_pure/tests/test_prior_parity.py
 ```
 
+Oracle shares its simulator, adapter and starter library with F2 through relative symlinks. Run it from this checkout, or use `cp -RL algos/oracle_pure /path/to/copy` to create a self-contained copy.
+
 The bundled starter library is covered by [Correlation One’s licence](../../C1GamesStarterKit-master/License.md).

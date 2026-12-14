@@ -33,6 +33,5 @@ tools/cfr.jar
 errorFile*.txt
 **/errorFile*.txt
 
-# Local verification environments and generated config backup
+# Local verification environments
 .venv/
-C1GamesStarterKit-master/game-configs.json.starterkit-original
