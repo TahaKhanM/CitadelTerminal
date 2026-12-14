@@ -13,11 +13,10 @@ Usage:
 Critical threshold: **15000 ms** per turn. At 15s the algo starts taking 1
 damage/sec. Warn at >5000 ms; flag any turn above 10000 ms.
 """
-import json
+
 import sys
 from pathlib import Path
 from statistics import mean, median
-
 
 BUDGET_MS = 15_000
 WARN_MS = 5_000
@@ -25,40 +24,18 @@ FLAG_MS = 10_000
 
 
 def profile(replay_path: Path, side: str = "both"):
-    with open(replay_path) as f:
-        frames = []
-        for line in f:
-            line = line.strip()
-            if not line:
-                continue
-            try:
-                frames.append(json.loads(line))
-            except json.JSONDecodeError:
-                continue
+    from match_runner import replay_outcome
 
-    # We only care about deploy-phase frames (turnInfo[0] == 0) — that's the
-    # frame where the algo's last-turn compute time was finalized.
-    deploy_frames = [f for f in frames if "turnInfo" in f and f["turnInfo"][0] == 0]
-    if not deploy_frames:
-        print(f"[profile] No deploy frames found in {replay_path}")
+    samples = replay_outcome(replay_path)["turn_times_ms"]
+    sides = ["p1", "p2"] if side == "both" else [side]
+    if not any(samples[s] for s in sides):
+        print(f"No turn times available in {replay_path}")
         return 1
 
-    sides = ["p1", "p2"] if side == "both" else [side]
     for s in sides:
-        stats_key = f"{s}Stats"
-        times = []
-        over_warn = []
-        over_flag = []
-        for f in deploy_frames:
-            turn = f["turnInfo"][1]
-            # time is field [3] of the stats array
-            t = f[stats_key][3] if len(f[stats_key]) > 3 else 0
-            times.append((turn, t))
-            if t >= FLAG_MS:
-                over_flag.append((turn, t))
-            elif t >= WARN_MS:
-                over_warn.append((turn, t))
-
+        times = sorted(samples[s].items())
+        over_flag = [(t, ms) for t, ms in times if ms >= FLAG_MS]
+        over_warn = [(t, ms) for t, ms in times if WARN_MS <= ms < FLAG_MS]
         if not times:
             continue
 
@@ -67,8 +44,7 @@ def profile(replay_path: Path, side: str = "both"):
         print(f"  Turns sampled: {len(just_times)}")
         print(f"  Mean:     {mean(just_times):.1f} ms")
         print(f"  Median:   {median(just_times):.1f} ms")
-        print(f"  Max:      {max(just_times):.1f} ms "
-              f"(turn {max(times, key=lambda tt: tt[1])[0]})")
+        print(f"  Max:      {max(just_times):.1f} ms (turn {max(times, key=lambda tt: tt[1])[0]})")
         print(f"  Budget:   {BUDGET_MS} ms")
         safety = BUDGET_MS - max(just_times)
         print(f"  Headroom: {safety:.0f} ms")

@@ -10,30 +10,30 @@ Usage:
     python3 tools/tournament.py <algo_1> <algo_2> [algo_3 ...] [--workers=auto]
     python3 tools/tournament.py algos/v1 algos/v2 algos/v3
 
-For a detailed write-up of the eval methodology see docs/CLAUDE_WORKFLOW.md.
+See docs/workflow/LOCAL_TESTING.md for the match protocol.
 """
+
 import json
 import os
-import shutil
-import subprocess
 import sys
-import tempfile
 import time
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from itertools import permutations
 from pathlib import Path
 
-
-from match_runner import REPO_ROOT, resolve_algo, run_one_match as _run_match
+from match_runner import REPO_ROOT, resolve_algo
+from match_runner import run_one_match as _run_match
 
 
 def run_one_match(task):
     result = _run_match(task)
-    result['pair'] = result['game_id']
-    if 'error' not in result:
-        side = {'p1': 1, 'p2': 2, 'tie': 0}[result['winner']]
-        result['winner_side'] = side
-        result['winner_name'] = result['p1'] if side == 1 else (result['p2'] if side == 2 else 'tie')
+    result["pair"] = result["game_id"]
+    if "error" not in result:
+        side = {"p1": 1, "p2": 2, "tie": 0}[result["winner"]]
+        result["winner_side"] = side
+        result["winner_name"] = (
+            result["p1"] if side == 1 else (result["p2"] if side == 2 else "tie")
+        )
     return result
 
 
@@ -60,12 +60,12 @@ def parse_args(argv):
 
 def main(argv):
     algos, workers = parse_args(argv)
-    ts = time.strftime("%Y%m%d_%H%M%S")
+    ts = time.time_ns()
     out_dir = REPO_ROOT / "replays" / f"tournament_{ts}"
     out_dir.mkdir(parents=True, exist_ok=True)
 
     pairs = list(permutations(algos, 2))
-    tasks = [(str(a1), str(a2), str(out_dir), i + 1, 180) for i, (a1, a2) in enumerate(pairs)]
+    tasks = [(str(a1), str(a2), str(out_dir), i + 1, 480) for i, (a1, a2) in enumerate(pairs)]
 
     print(f"[tournament] {len(algos)} algos, {len(pairs)} matches total, {workers} workers.")
     print(f"[tournament] Output: {out_dir}\n")
@@ -86,9 +86,11 @@ def main(argv):
                 failed_matches.append(r)
                 print(f"  pair {r['pair']}: ERROR — {r['error']}")
                 continue
-            print(f"  {r['p1']:<25} vs {r['p2']:<25}  "
-                  f"→ {r['winner_name']:<22}  "
-                  f"({r['p1_hp']:.0f}-{r['p2_hp']:.0f})  {r['duration']:.1f}s")
+            print(
+                f"  {r['p1']:<25} vs {r['p2']:<25}  "
+                f"→ {r['winner_name']:<22}  "
+                f"({r['p1_hp']:.0f}-{r['p2_hp']:.0f})  {r['duration']:.1f}s"
+            )
             if r["winner_name"] != "tie":
                 wins[r["winner_name"]] += 1
             games[r["p1"]] += 1
@@ -103,14 +105,16 @@ def main(argv):
     ranked = sorted(wins.items(), key=lambda kv: -kv[1])
     for name, w in ranked:
         g = games[name]
-        pct = (100 * w / g) if g else 0
-        print(f"  {name:<30} {w:>2} / {g:<2}  ({pct:>5.1f}%)")
+        pct = f"{100 * w / g:.1f}%" if g else "unavailable"
+        print(f"  {name:<30} {w:>2} / {g:<2}  ({pct})")
     if errors:
         print(f"\n  errors: {errors}")
 
     # Win matrix — who beats whom
     names = [a.name for a in algos]
-    print("\nWin matrix (row = P1, col = P2; 'W' = row wins, 'L' = loses, '·' = tie, '.' = no game):")
+    print(
+        "\nWin matrix (row = P1, col = P2; 'W' = row wins, 'L' = loses, '·' = tie, '.' = no game):"
+    )
     header = "  " + " " * 18 + "".join(f"{n[:4]:>6}" for n in names)
     print(header)
     for p1 in names:
@@ -132,19 +136,23 @@ def main(argv):
 
     summary_path = out_dir / "summary.json"
     with open(summary_path, "w") as f:
-        json.dump({
-            "algos": [a.name for a in algos],
-            "wins": wins,
-            "games": games,
-            "matches": [
-                {k: (str(v) if isinstance(v, Path) else v) for k, v in m.items()}
-                for m in matrix.values()
-            ],
-            "wall_seconds": wall_elapsed,
-            "workers": workers,
-            "errors": failed_matches,
-            "complete": not failed_matches,
-        }, f, indent=2)
+        json.dump(
+            {
+                "algos": [a.name for a in algos],
+                "wins": wins,
+                "games": games,
+                "matches": [
+                    {k: (str(v) if isinstance(v, Path) else v) for k, v in m.items()}
+                    for m in matrix.values()
+                ],
+                "wall_seconds": wall_elapsed,
+                "workers": workers,
+                "errors": failed_matches,
+                "complete": not failed_matches,
+            },
+            f,
+            indent=2,
+        )
     print(f"\n[tournament] Summary: {summary_path}")
     return 1 if errors else 0
 

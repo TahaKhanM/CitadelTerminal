@@ -16,7 +16,6 @@ Asserts:
 from __future__ import annotations
 
 import json
-import sys
 from pathlib import Path
 
 THIS = Path(__file__).resolve()
@@ -41,27 +40,28 @@ def _sig_to_tuple(sig_dict: dict) -> tuple:
     )
 
 
-def test_old_is_superset_of_new_keys():
+def test_experimental_prior_preserves_deployed_keys():
     """Every key in OLD must still be in NEW. No info loss."""
-    old = _load(DATA / "opp_model_priors.OLD.json")
-    new = _load(DATA / "opp_model_priors.json")
+    old = _load(DATA / "opp_model_priors.json")
+    new = _load(DATA / "opp_model_priors.M1_breach_context.json")
 
     old_keys = set(old.keys())
     new_keys = set(new.keys())
 
+    assert old_keys and old_keys < new_keys
     missing = old_keys - new_keys
     assert not missing, (
         f"NEW prior is missing {len(missing)} buckets present in OLD: "
         f"{sorted(missing)[:5]}..."
     )
-    print(f"PASS test_old_is_superset_of_new_keys: "
+    print(f"PASS test_experimental_prior_preserves_deployed_keys: "
           f"old={len(old_keys)} buckets, new={len(new_keys)} buckets, "
           f"new is strict superset")
 
 
 def test_new_populates_breach_bands():
     """NEW must have buckets in `br1_2` and `br3p` (OLD had none)."""
-    new = _load(DATA / "opp_model_priors.json")
+    new = _load(DATA / "opp_model_priors.M1_breach_context.json")
 
     bands = {"br0": 0, "br1_2": 0, "br3p": 0}
     for k in new.keys():
@@ -91,8 +91,8 @@ def test_old_keys_retain_signatures():
     This is a relaxed parity check: we verify NO signature has been DROPPED
     entirely from the corpus, not that bucket counts match exactly.
     """
-    old = _load(DATA / "opp_model_priors.OLD.json")
-    new = _load(DATA / "opp_model_priors.json")
+    old = _load(DATA / "opp_model_priors.json")
+    new = _load(DATA / "opp_model_priors.M1_breach_context.json")
 
     # Build the universe of (turn_band, sig) pairs from OLD,
     # then verify each (turn_band, sig) appears somewhere in NEW (any
@@ -146,13 +146,7 @@ def main():
     print("oracle_pure prior parity tests (G3 rebuild with breach context)")
     print("=" * 70)
 
-    if not (DATA / "opp_model_priors.OLD.json").exists():
-        print("SKIP: opp_model_priors.OLD.json not found — run "
-              "`cp data/opp_model_priors.json data/opp_model_priors.OLD.json` "
-              "BEFORE rebuilding")
-        sys.exit(1)
-
-    test_old_is_superset_of_new_keys()
+    test_experimental_prior_preserves_deployed_keys()
     test_new_populates_breach_bands()
     test_old_keys_retain_signatures()
     print("=" * 70)

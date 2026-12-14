@@ -1,14 +1,4 @@
-"""Athena v3 — top-of-leaderboard Citadel Terminal algo (in-progress scaffold).
-
-Phase 0 scaffold: loads verified Citadel config snapshot at startup, vendors a
-patched gamelib (deque-based BFS + GameState path cache), and currently plays
-a minimal safe defense so it can be driven against v13 for baseline timings
-before the real planner comes online.
-
-Every subsequent phase (0.5 → 12) layers specific capabilities in without
-altering the outer `on_turn` contract defined here.
-"""
-
+"""Minimal defensive policy for simulator integration and timing checks."""
 import json
 import os
 import traceback
@@ -32,7 +22,7 @@ class AlgoStrategy(gamelib.AlgoCore):
         # Role-name constants derived from live config, NEVER hardcoded.
         # gamelib.GameState will also set these as indices during __init__.
         self._resolve_role_shorthands(config)
-        gamelib.debug_write("[athena] Phase 0 scaffold booted. Roles: {}".format(self.shorthand_by_role))
+        gamelib.debug_write("[athena] Unit mapping: {}".format(self.shorthand_by_role))
 
     def on_turn(self, turn_state):
         try:
@@ -91,7 +81,7 @@ class AlgoStrategy(gamelib.AlgoCore):
         self.shorthand_by_role = mapping
 
     def _minimal_safe_turn(self, game_state):
-        """Phase 0 placeholder defense. Real planner replaces this at Phase 5."""
+        """Build a small fixed defence for baseline measurements."""
         WALL = game_state.WALL
         TURRET = game_state.TURRET
         front_walls = [[0, 13], [27, 13], [3, 12], [24, 12], [6, 11], [21, 11], [10, 10], [17, 10], [13, 10], [14, 10]]

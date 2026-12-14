@@ -1,41 +1,5 @@
-"""Opponent archetype classifier for smart_oracle_F.
+"""Classify spawn concentration over a rolling ten-turn window."""
 
-The funnel-response components in smart_oracle_F (flank-corridor templates +
-opp-sample filter) regress against multi-archetype oracle opponents because
-they shift defense to the flanks and leave center exposed. They were
-designed for single-archetype heuristic attackers like ameyg's funnel-rush
-or aa0's python-algo killshot, where opp ONLY does the funnel.
-
-This module classifies the opponent based on observed spawn behaviour over
-a rolling window. The classifier output gates whether the funnel-response
-paths fire — they only fire when the classifier is confident the opponent
-is single-archetype.
-
-Three signals (computed from `consume(frame)` opp spawn events accumulated
-over `WINDOW_TURNS`):
-
-  1. Spawn-tile concentration: fraction of opp spawn EVENTS in the window
-     that occurred at the most-used spawn tile. Single-archetype attackers
-     drill from one (or two adjacent) spawn tiles — concentration ≥ 0.6.
-     Oracle / multi-archetype attackers spread spawns across many tiles —
-     concentration ≤ 0.4.
-
-  2. Unit-type diversity: count of distinct mobile unit types used in the
-     window. Single-archetype attackers use 1-2 types; oracles use 2-3.
-
-  3. Spawn-turn coverage: number of turns in the window with at least one
-     opp spawn. Used as a sanity filter — if opp has spawned in fewer than
-     `MIN_SPAWN_TURNS`, we don't have enough data to classify.
-
-Verdict (returned by `classify()`):
-  * `ARCHETYPE_SINGLE` — concentration ≥ HIGH AND distinct types ≤ 2
-  * `ARCHETYPE_MULTI`  — concentration ≤ LOW  OR  distinct types ≥ 3
-  * `None`             — insufficient evidence (early game or borderline)
-
-The classifier is intentionally conservative: it returns None unless the
-signal is unambiguous. Wrong-direction classification is more harmful than
-no classification (it would re-introduce the IS6 regression).
-"""
 from __future__ import annotations
 
 from collections import Counter, deque
@@ -61,12 +25,11 @@ MIN_SPAWN_TURNS = 4
 MIN_SPAWN_EVENTS = 8
 
 # Concentration thresholds (fraction of window's spawn events at top tile).
-CONCENTRATION_HIGH = 0.6   # ≥ this AND ≤2 unit types → single_archetype
-CONCENTRATION_LOW = 0.4    # ≤ this OR ≥3 unit types → multi_archetype
+CONCENTRATION_HIGH = 0.6  # ≥ this AND ≤2 unit types → single_archetype
+CONCENTRATION_LOW = 0.4  # ≤ this OR ≥3 unit types → multi_archetype
 
 # Distinct unit-type thresholds.
-TYPES_SINGLE_MAX = 2       # single-archetype uses ≤ this many types
-TYPES_MULTI_MIN = 3        # multi-archetype uses ≥ this many types
+TYPES_MULTI_MIN = 3  # multi-archetype uses ≥ this many types
 
 _MOBILE_IDX_SET = {SCOUT_IDX, DEMOLISHER_IDX, INTERCEPTOR_IDX}
 
@@ -74,8 +37,9 @@ _MOBILE_IDX_SET = {SCOUT_IDX, DEMOLISHER_IDX, INTERCEPTOR_IDX}
 @dataclass
 class _TurnSpawnSnapshot:
     """Opponent spawn record for one turn."""
+
     turn: int
-    tiles: list = field(default_factory=list)   # list of (x, y, unit_idx)
+    tiles: list = field(default_factory=list)  # list of (x, y, unit_idx)
 
 
 class OpponentClassifier:
@@ -149,14 +113,7 @@ class OpponentClassifier:
         type_counts = Counter(ut for _, _, ut in all_spawns)
         n_types = len(type_counts)
 
-        # Decision rules. Spawn-tile concentration is the dominant signal.
-        # Backtest discovered that M1Lite-vs-ameyg's 92%-at-(14,27) attack
-        # uses 3 unit types but is unambiguously a funnel — the original
-        # logic incorrectly flipped to MULTI on `n_types >= 3`. Revised:
-        #   SINGLE if concentration alone is high (drilldown at one tile)
-        #   MULTI  if concentration is low AND types are diverse (spread)
-        # This still catches the IS6 case (conc 0.30-0.44, 3 types →
-        # MULTI by both gates) while capturing multi-type funnels.
+        # Even a mixed army can use one launch tile repeatedly.
         if concentration >= CONCENTRATION_HIGH:
             verdict = ARCHETYPE_SINGLE
         elif concentration <= CONCENTRATION_LOW and n_types >= TYPES_MULTI_MIN:
@@ -195,8 +152,12 @@ class OpponentClassifier:
 
 __all__ = [
     "OpponentClassifier",
-    "ARCHETYPE_SINGLE", "ARCHETYPE_MULTI",
-    "WINDOW_TURNS", "MIN_SPAWN_TURNS", "MIN_SPAWN_EVENTS",
-    "CONCENTRATION_HIGH", "CONCENTRATION_LOW",
-    "TYPES_SINGLE_MAX", "TYPES_MULTI_MIN",
+    "ARCHETYPE_SINGLE",
+    "ARCHETYPE_MULTI",
+    "WINDOW_TURNS",
+    "MIN_SPAWN_TURNS",
+    "MIN_SPAWN_EVENTS",
+    "CONCENTRATION_HIGH",
+    "CONCENTRATION_LOW",
+    "TYPES_MULTI_MIN",
 ]

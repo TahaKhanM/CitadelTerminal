@@ -1,35 +1,15 @@
-"""oracle_pure — fully search-driven Citadel Terminal algo.
+"""Terminal protocol callbacks for oracle_pure.
 
-This is NOT a heuristic algorithm with bolted-on search. The search
-OWNS every decision. Defense and offense both come from the
-sim_rs-evaluated maximum-EU candidate plan. The only hardcoded
-behavior is the safe fallback that fires when the per-turn watchdog
-trips — and even that is just "4 corner turrets + scouts," not a
-strong defense.
-
-Architecture:
-  on_turn:
-    1. Adapt live game_state to sim_rs schema (state_adapter)
-    2. Enumerate ~500-2000 candidate plans (defense + offense combos)
-    3. Sample K opponent action plans from the OpponentModel
-       (replay-trained prior + in-game adaptive update)
-    4. Run sim_rs on each (candidate × opp_sample) → evaluate value()
-    5. Pick maximum-EU plan; apply via plan.apply_to_game_state
-    6. Submit turn
-
-Safety:
-  - 13s SIGALRM watchdog per on_turn
-  - Top-level try/except → falls through to safe_fallback() which
-    places 4 corner turrets + spawns scouts at center launcher.
+Search has eleven seconds. A separate alarm leaves time to submit a
+fallback if search or a simulator call fails to return promptly.
 """
+
 from __future__ import annotations
 
 import json
 import os
 import signal
 import sys
-import threading
-import time
 import traceback
 from typing import List, Optional, Tuple
 
@@ -39,23 +19,23 @@ if _HERE not in sys.path:
     sys.path.insert(0, _HERE)
 
 import gamelib
-
 from oracle_core.constants import (
-    DEMOLISHER_IDX, INTERCEPTOR_IDX, MP_RES, SCOUT_IDX, SP_RES,
-    TURRET_IDX, shorthand_for_idx,
+    MP_RES,
+    SCOUT_IDX,
+    TURRET_IDX,
+    shorthand_for_idx,
 )
 from oracle_core.opponent_model import OpponentModel, TurnObserver
-from oracle_core.plan import ActionPlan, apply_to_game_state
+from oracle_core.plan import apply_to_game_state
 from oracle_core.search import search
-
 
 # Watchdog config (15s engine cap; we leave 2s margin)
 TURN_WATCHDOG_S = 13
 SEARCH_BUDGET_S = 11.0
 
 
-class _TurnTimeout(Exception):
-    pass
+class _TurnTimeout(BaseException):
+    """Escape per-candidate exception handlers and stop the whole turn."""
 
 
 def _sigalrm_handler(_signum, _frame):
@@ -71,25 +51,13 @@ def _arm_watchdog(seconds: int):
             def disarm():
                 signal.alarm(0)
                 signal.signal(signal.SIGALRM, old_handler)
-            return disarm, lambda: False
+
+            return disarm
         except (ValueError, OSError):
             pass
-    fired = {"v": False}
+    # Non-main threads and platforms without SIGALRM rely on the search deadline.
+    return lambda: None
 
-    def fire():
-        fired["v"] = True
-    timer = threading.Timer(seconds, fire)
-    timer.daemon = True
-    timer.start()
-
-    def disarm():
-        timer.cancel()
-    return disarm, lambda: fired["v"]
-
-
-# ---------------------------------------------------------------------------
-# Algo
-# ---------------------------------------------------------------------------
 
 class AlgoStrategy(gamelib.AlgoCore):
     def __init__(self):
@@ -111,11 +79,11 @@ class AlgoStrategy(gamelib.AlgoCore):
 
         # Eager-load sim_rs to surface load issues early.
         try:
-            from oracle_core.sim_eval import _get_sim_rs, _SIM_RS_LOAD_PATH
-            _ = _get_sim_rs()
-            from oracle_core.sim_eval import _SIM_RS_LOAD_PATH as p
-            self._sim_rs_status = p
-            gamelib.debug_write(f"[oracle_pure] sim_rs path={p}")
+            from oracle_core import sim_eval
+
+            sim_eval._get_sim_rs()
+            self._sim_rs_status = sim_eval._SIM_RS_LOAD_PATH
+            gamelib.debug_write(f"Simulator backend: {self._sim_rs_status}")
         except Exception as e:
             gamelib.debug_write(f"[oracle_pure] sim_rs probe failed: {e!r}")
             self._sim_rs_status = "failed"
@@ -123,10 +91,12 @@ class AlgoStrategy(gamelib.AlgoCore):
         # Load opponent prior (offline-trained from 427 ranked replays).
         prior_path = os.path.join(_HERE, "data", "opp_model_priors.json")
         try:
-            self.opp_model = OpponentModel(prior_path=prior_path,
-                                           prior_weight=1.0,
-                                           min_obs_for_posterior_dominance=3,
-                                           rng_seed=42)
+            self.opp_model = OpponentModel(
+                prior_path=prior_path,
+                prior_weight=1.0,
+                min_obs_for_posterior_dominance=3,
+                rng_seed=42,
+            )
             stats = self.opp_model.stats()
             gamelib.debug_write(f"[oracle_pure] opp_model: {stats}")
         except Exception as e:
@@ -140,8 +110,7 @@ class AlgoStrategy(gamelib.AlgoCore):
     # ------------------------------------------------------------------
     def on_turn(self, turn_state):
         self._turn_count += 1
-        t0 = time.time()
-        disarm, _ = _arm_watchdog(TURN_WATCHDOG_S)
+        disarm = _arm_watchdog(TURN_WATCHDOG_S)
         gs = None
         used_fallback = False
 
@@ -154,10 +123,12 @@ class AlgoStrategy(gamelib.AlgoCore):
             # both defense and offense — there is NO heuristic pipeline
             # before it.
             result = search(
-                gs, self.config, self.opp_model,
+                gs,
+                self.config,
+                self.opp_model,
                 time_budget_s=SEARCH_BUDGET_S,
                 k_opp=6,
-                k_opp_phase1=1,           # single sample for cheap cull (proven 10/10)
+                k_opp_phase1=1,
                 phase2_top_n=30,
                 do_depth2=True,
                 depth2_top_n=3,
@@ -181,24 +152,18 @@ class AlgoStrategy(gamelib.AlgoCore):
                 f"applied={report}"
             )
             # Log top-3 plans for telemetry quality
-            top_str = ", ".join(
-                f"{n}({s:.0f})" for n, s, _ in tel.top_n[:3]
-            )
+            top_str = ", ".join(f"{n}({s:.0f})" for n, s, _ in tel.top_n[:3])
             gamelib.debug_write(f"[oracle_pure]  top3: {top_str}")
-
 
             gs.submit_turn()
             return
         except _TurnTimeout:
             gamelib.debug_write(
-                f"[oracle_pure] WATCHDOG fired @ {TURN_WATCHDOG_S}s - "
-                f"using safe fallback"
+                f"[oracle_pure] WATCHDOG fired @ {TURN_WATCHDOG_S}s - using safe fallback"
             )
             used_fallback = True
         except Exception as e:
-            gamelib.debug_write(
-                f"[oracle_pure] on_turn exception: {e!r}\n{traceback.format_exc()}"
-            )
+            gamelib.debug_write(f"[oracle_pure] on_turn exception: {e!r}\n{traceback.format_exc()}")
             used_fallback = True
         finally:
             disarm()
@@ -211,15 +176,10 @@ class AlgoStrategy(gamelib.AlgoCore):
             )
 
     # ------------------------------------------------------------------
-    # Safe fallback (NOT a strong defense pipeline — per project spec)
+    # Submit a simple legal turn if search fails.
     # ------------------------------------------------------------------
     def _safe_fallback(self, turn_state):
-        """Place 4 corner turrets + scout rush from center.
-
-        This is the LAST RESORT (only fires on watchdog timeout or
-        crash). It is intentionally weak so it doesn't substitute for
-        the search.
-        """
+        """Place corner turrets and launch available scouts from the centre."""
         try:
             gs = gamelib.GameState(self.config, turn_state)
             gs.suppress_warnings(True)
@@ -257,13 +217,20 @@ class AlgoStrategy(gamelib.AlgoCore):
             return
         if previous is not None and self.opp_model is not None:
             old_turn, our_mp, opp_mp, breaches = previous
-            self.opp_model.observe(old_turn, our_mp=our_mp, opp_mp=opp_mp,
-                                   recent_breaches=breaches,
-                                   sig=self.turn_observer.snapshot())
+            self.opp_model.observe(
+                old_turn,
+                our_mp=our_mp,
+                opp_mp=opp_mp,
+                recent_breaches=breaches,
+                sig=self.turn_observer.snapshot(),
+            )
         self.turn_observer.reset()
-        self._observation_context = (turn, float(game_state.get_resource(MP_RES)),
-                                     float(game_state.get_resource(MP_RES, 1)),
-                                     len(self.recent_breaches))
+        self._observation_context = (
+            turn,
+            float(game_state.get_resource(MP_RES)),
+            float(game_state.get_resource(MP_RES, 1)),
+            len(self.recent_breaches),
+        )
 
     # ------------------------------------------------------------------
     # Action-frame tracking
@@ -298,7 +265,6 @@ class AlgoStrategy(gamelib.AlgoCore):
                     self.recent_breaches.pop(0)
         except Exception:
             pass
-
 
 
 if __name__ == "__main__":

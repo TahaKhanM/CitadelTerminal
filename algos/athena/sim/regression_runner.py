@@ -1,34 +1,8 @@
-"""Regression runner — the one-shot script that gates every change.
+"""Run simulation checks and save a report under replays/verification.
 
-Runs (in order) against the current working tree:
-
-  1. test_float32_propagation.py   — Cluster I dtype guard
-  2. test_mode_parity.py           — dual-mode byte-identical
-  3. validate.py --full            — 23-column Phase 1.B.1-final gate
-  4. metamorphic --fuzz-n=<N>      — M1-M4 on N random configs
-  5. fuzz --n=<N>                  — 12-category fuzz batch
-  6. invariants check              — when invariants.py lands; optional
-  7. cross_validate.py             — Python ↔ Rust; no-op until sim_rs ships
-
-Emits `algos/athena/sim/PARITY_REPORTS/<YYYY-MM-DD>.md` per run and
-appends a row to `algos/athena/sim/timing_history.csv`.
-
-Exit codes:
-  0 — all gates pass
-  1 — any gate fails (validator STRICT or CASCADE >=1%, fuzz/metamorphic
-      miss, dtype widening, mode divergence)
-
-Scope modes (CLI `--scope`):
-  quick  — float32 + mode_parity only (< 60s target; pre-commit hook)
-  short  — quick + validator + metamorphic N=120   (< 5 min)
-  full   — short + fuzz N=10000 + metamorphic N=1200 (~ 1 min on laptop)
-  heavy  — full + fuzz N=100000 (~ 6 min)
-
-Usage:
-  python3 algos/athena/sim/regression_runner.py --scope quick
-  python3 algos/athena/sim/regression_runner.py --scope full
+Quick checks include seeded synthetic positions. Larger scopes require
+the ranked replay corpus and fail when no frames can be compared.
 """
-
 from __future__ import annotations
 
 import argparse
@@ -48,8 +22,8 @@ PY = sys.executable
 
 ROOT = Path(__file__).resolve().parent.parent.parent.parent  # repo root
 SIM = Path(__file__).resolve().parent
-REPORTS_DIR = SIM / "PARITY_REPORTS"
-TIMING_CSV = SIM / "timing_history.csv"
+REPORTS_DIR = ROOT / "replays" / "verification"
+TIMING_CSV = REPORTS_DIR / "timing_history.csv"
 
 
 def _run(cmd: list, label: str, timeout: int = 600) -> Tuple[bool, float, str]:
@@ -69,7 +43,7 @@ def _run(cmd: list, label: str, timeout: int = 600) -> Tuple[bool, float, str]:
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--scope", choices=("quick", "short", "full", "heavy"),
-                     default="short")
+                     default="quick")
     ap.add_argument("--seed", type=int, default=42)
     args = ap.parse_args()
 
@@ -127,17 +101,18 @@ def main() -> int:
             1200,
         ))
 
-    REPORTS_DIR.mkdir(exist_ok=True)
+    REPORTS_DIR.mkdir(parents=True,exist_ok=True)
     today = datetime.date.today().isoformat()
-    report_path = REPORTS_DIR / f"{today}.md"
+    report_path = REPORTS_DIR / f"{today}_{args.scope}_{time.time_ns()}.md"
 
     results = []
     any_fail = False
     for label, cmd, timeout in steps:
         print(f"==> {label}")
         ok, dt, tail = _run(cmd, label, timeout=timeout)
-        print(f"    {'PASS' if ok else 'FAIL'}  {dt:.1f}s")
-        results.append((label, ok, dt, tail))
+        status = "FAIL" if not ok else "SKIP" if tail.startswith("SKIP") else "PASS"
+        print(f"    {status}  {dt:.1f}s")
+        results.append((label, status, dt, tail))
         if not ok:
             any_fail = True
 
@@ -147,8 +122,8 @@ def main() -> int:
     lines.append("")
     lines.append("| Gate | Result | Wall | ")
     lines.append("|---|---|---|")
-    for label, ok, dt, _ in results:
-        lines.append(f"| {label} | {'PASS' if ok else 'FAIL'} | {dt:.1f}s |")
+    for label, status, dt, _ in results:
+        lines.append(f"| {label} | {status} | {dt:.1f}s |")
     lines.append("")
     lines.append(f"**Overall: {'PASS' if not any_fail else 'FAIL'}**")
     lines.append("")
@@ -161,16 +136,14 @@ def main() -> int:
     print()
     print(f"Report: {report_path}")
 
-    # Append timing row
-    header = ("date", "scope", "seed", "overall", *[s[0] for s in steps])
-    row = [today, args.scope, str(args.seed), "pass" if not any_fail else "fail"]
-    row.extend("pass" if r[1] else "fail" for r in results)
+    # One row per check keeps the columns stable across scopes.
     new_file = not TIMING_CSV.exists()
-    with open(TIMING_CSV, "a", newline="") as f:
-        w = csv.writer(f)
+    with TIMING_CSV.open("a", newline="") as stream:
+        writer = csv.writer(stream)
         if new_file:
-            w.writerow(header)
-        w.writerow(row)
+            writer.writerow(("date", "scope", "seed", "check", "status", "seconds"))
+        for label, status, dt, _ in results:
+            writer.writerow((today, args.scope, args.seed, label, status, round(dt, 3)))
 
     return 0 if not any_fail else 1
 

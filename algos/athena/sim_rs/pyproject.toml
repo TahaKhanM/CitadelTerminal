@@ -5,7 +5,7 @@ build-backend = "maturin"
 [project]
 name = "sim_rs"
 version = "0.1.0"
-description = "Bit-exact Rust port of SimCore (Citadel Terminal action-phase simulator)"
+description = "Terminal action-phase simulator for candidate search and replay validation"
 requires-python = ">=3.9"
 authors = [{ name = "Muhammad Taha" }]
 classifiers = [

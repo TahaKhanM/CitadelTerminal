@@ -1,11 +1,5 @@
-"""Citadel constants used throughout oracle_pure.
+"""Unit indices and default costs for the Citadel ruleset."""
 
-Pre-rename shorthands (FF/EF/DF/PI/EI/SI) are what the live server
-config still ships, but oracle_core code refers to units by canonical
-type indices (0..5) and looks up shorthand strings at runtime. We
-NEVER hardcode unit stats — those are read from game_state.config
-or from data/citadel_config_snapshot.json.
-"""
 from __future__ import annotations
 
 # Type-index mapping (matches sim_rs config.rs IDX_* constants and
@@ -64,24 +58,20 @@ def shorthand_for_idx(config, idx: int) -> str:
 def cost_for_idx(config, idx: int, upgrade: bool = False) -> float:
     """Return SP/MP cost for spawning or upgrading a unit, from runtime config.
 
-    For mobile units (3..5), idx maps to MP cost (cost1).
+    For mobile units (3..5), idx maps to MP cost (cost2).
     For structures (0..2), idx maps to SP cost (cost1) for spawn, or
     `upgrade.cost1` for upgrade.
     """
     try:
         ui = config["unitInformation"][idx]
         if upgrade:
-            return float(ui.get("upgrade", {}).get("cost1", STRUCT_UPG_COST_DEFAULT.get(idx, 0)))
-        # cost1 for structures, cost2 for mobiles in the Citadel config
-        if "cost1" in ui:
-            return float(ui["cost1"])
-        if "cost2" in ui:
-            return float(ui["cost2"])
+            # Missing upgrade fields inherit the base unit's cost.
+            return float(ui.get("upgrade", {}).get("cost1", ui["cost1"]))
+        return float(ui["cost2" if idx in MOBILE_IDXS else "cost1"])
     except (KeyError, IndexError, TypeError, ValueError):
-        pass
-    if idx in STRUCT_SP_COST_DEFAULT:
-        return STRUCT_SP_COST_DEFAULT[idx]
-    return MOBILE_MP_COST_DEFAULT.get(idx, 0)
+        if upgrade:
+            return STRUCT_UPG_COST_DEFAULT.get(idx, 0)
+        return STRUCT_SP_COST_DEFAULT.get(idx, MOBILE_MP_COST_DEFAULT.get(idx, 0))
 
 
 def starting_hp_for_idx(config, idx: int, upgrade: bool = False) -> float:
@@ -89,21 +79,36 @@ def starting_hp_for_idx(config, idx: int, upgrade: bool = False) -> float:
         ui = config["unitInformation"][idx]
         if upgrade and "upgrade" in ui and "startHealth" in ui["upgrade"]:
             return float(ui["upgrade"]["startHealth"])
-        return float(ui.get("startHealth", 0))
+        return float(ui["startHealth"])
     except (KeyError, IndexError, TypeError, ValueError):
         return MOBILE_HP_DEFAULT.get(idx, 60.0)
 
 
 __all__ = [
-    "WALL_IDX", "SUPPORT_IDX", "TURRET_IDX",
-    "SCOUT_IDX", "DEMOLISHER_IDX", "INTERCEPTOR_IDX",
-    "REMOVE_IDX", "UPGRADE_IDX",
-    "STRUCTURE_IDXS", "MOBILE_IDXS",
-    "SP_RES", "MP_RES",
-    "ARENA_DIM", "ARENA_HALF_Y",
-    "BOTTOM_LEFT_EDGE", "BOTTOM_RIGHT_EDGE", "ALL_SPAWN_EDGES",
-    "MOBILE_HP_DEFAULT", "MOBILE_MP_COST_DEFAULT",
-    "STRUCT_SP_COST_DEFAULT", "STRUCT_UPG_COST_DEFAULT",
-    "REFUND_BASE", "REFUND_UPGRADED",
-    "shorthand_for_idx", "cost_for_idx", "starting_hp_for_idx",
+    "WALL_IDX",
+    "SUPPORT_IDX",
+    "TURRET_IDX",
+    "SCOUT_IDX",
+    "DEMOLISHER_IDX",
+    "INTERCEPTOR_IDX",
+    "REMOVE_IDX",
+    "UPGRADE_IDX",
+    "STRUCTURE_IDXS",
+    "MOBILE_IDXS",
+    "SP_RES",
+    "MP_RES",
+    "ARENA_DIM",
+    "ARENA_HALF_Y",
+    "BOTTOM_LEFT_EDGE",
+    "BOTTOM_RIGHT_EDGE",
+    "ALL_SPAWN_EDGES",
+    "MOBILE_HP_DEFAULT",
+    "MOBILE_MP_COST_DEFAULT",
+    "STRUCT_SP_COST_DEFAULT",
+    "STRUCT_UPG_COST_DEFAULT",
+    "REFUND_BASE",
+    "REFUND_UPGRADED",
+    "shorthand_for_idx",
+    "cost_for_idx",
+    "starting_hp_for_idx",
 ]

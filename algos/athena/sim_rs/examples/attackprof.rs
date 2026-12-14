@@ -88,8 +88,8 @@ fn main() {
             system_attack(&mut s, &cfg, &mut evs);
             clear_destroyed(&mut s, &mut evs);
             system_remove_own_unit(&mut s, &cfg, &mut evs);
-            if s.p1.hp <= 0.0 || s.p2.hp <= 0.0 { f += 1; break; }
-            if s.mobiles.is_empty() { f += 1; break; }
+            if s.p1.hp <= 0.0 || s.p2.hp <= 0.0 { break; }
+            if s.mobiles.is_empty() { break; }
             f += 1;
         }
     }

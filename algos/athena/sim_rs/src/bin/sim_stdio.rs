@@ -1,48 +1,12 @@
-//! sim_stdio — line-delimited JSON IPC frontend for sim_rs.
-//!
-//! Use case: the algo on the live competition server can't load the
-//! sim_rs PyO3 wheel (it's a Python-version + glibc-specific compiled
-//! .so that can't be cross-shipped from the user's local conda). This
-//! binary is a self-contained alternative: the algo invokes it as a
-//! subprocess once at game start, then communicates by writing
-//! line-delimited JSON to stdin and reading line-delimited JSON from
-//! stdout. No Python ABI dependency. Bundle one binary per target
-//! architecture (x86_64-unknown-linux-musl for the live server).
-//!
-//! # Protocol
-//!
-//! On startup, takes one CLI argument: path to the Citadel config
-//! snapshot JSON. The config is loaded once and reused per request.
-//!
-//! Each input line is a JSON object:
-//!
-//!     {"id": 42, "state": { /* SimState dict per cross_validate.py */ }}
-//!
-//! After ``simulate_action_phase`` runs, the binary writes one line per
-//! request to stdout:
-//!
-//!     {"id": 42, "state": { /* post-action-phase SimState dict */ }}
-//!
-//! On any per-request error, the response is:
-//!
-//!     {"id": 42, "error": "<message>"}
-//!
-//! The binary exits cleanly on stdin EOF.
-//!
-//! # Wire schema
-//!
-//! Bit-for-bit identical to ``simulate_action_phase_py`` in lib.rs (the
-//! PyO3 binding) — same field names, same types, same coercion rules.
-//! Cross-validated by `algos/athena/sim/cross_validate.py` (which can
-//! be re-run against this binary by swapping the sim_rs.simulate_action
-//! _phase_py call out for a subprocess invocation here).
+//! JSON lines interface for running a persistent native simulator.
+//! Each request has an id and a state. Replies carry the same id and
+//! either a post-action state or an error. Load the config once on startup.
 
-use indexmap::IndexMap;
 use serde_json::{Value, json};
 use std::io::{self, BufRead, BufReader, BufWriter, Write};
 
 use sim_rs::config::SimConfig;
-use sim_rs::sim::simulate_action_phase;
+use sim_rs::sim::simulate_action_phase_lite;
 use sim_rs::state::{Mobile, PlayerStats, SimState, Structure};
 
 fn main() {
@@ -111,7 +75,7 @@ fn handle_request(req: &Value, cfg: &SimConfig) -> Result<Value, String> {
         .get("state")
         .ok_or_else(|| "missing 'state' field".to_string())?;
     let mut state = build_state_from_json(state_in)?;
-    let _ = simulate_action_phase(&mut state, cfg, 200);
+    simulate_action_phase_lite(&mut state, cfg, 200);
     Ok(sim_state_to_json(&state))
 }
 
@@ -128,7 +92,7 @@ fn parse_uid(v: &Value) -> Result<u32, String> {
     if let Some(s) = v.as_str() {
         s.parse::<u32>().map_err(|e| format!("uid parse: {e}"))
     } else if let Some(n) = v.as_u64() {
-        Ok(n as u32)
+        u32::try_from(n).map_err(|e| format!("uid parse: {e}"))
     } else {
         Err(format!("uid not a string or number: {v}"))
     }
@@ -146,15 +110,13 @@ fn as_f32(v: &Value) -> Result<f32, String> {
 
 fn as_i32(v: &Value) -> Result<i32, String> {
     v.as_i64()
-        .map(|i| i as i32)
-        .or_else(|| v.as_u64().map(|u| u as i32))
+        .and_then(|i| i32::try_from(i).ok())
         .ok_or_else(|| format!("not an int: {v}"))
 }
 
 fn as_u8(v: &Value) -> Result<u8, String> {
     v.as_u64()
-        .map(|u| u as u8)
-        .or_else(|| v.as_i64().map(|i| i as u8))
+        .and_then(|u| u8::try_from(u).ok())
         .ok_or_else(|| format!("not an int: {v}"))
 }
 
@@ -236,14 +198,11 @@ fn build_state_from_json(d: &Value) -> Result<SimState, String> {
         state.mobiles.push(mob);
     }
 
+    state.finish_loading()?;
     Ok(state)
 }
 
 fn sim_state_to_json(s: &SimState) -> Value {
-    // We use IndexMap-like ordering by emitting via a Vec of (key, value)
-    // to preserve key order matching the PyO3 path (Python dict order
-    // matters for some downstream byte-comparison paths in cross_validate).
-    // serde_json::Map preserves insertion order with default features.
     let mut out = serde_json::Map::new();
     out.insert("turn".into(), Value::Number(s.turn.into()));
 
@@ -303,8 +262,45 @@ fn sim_state_to_json(s: &SimState) -> Value {
     }
     out.insert("mobiles".into(), Value::Array(mobs));
 
-    // Marker so callers can detect that we silenced an unused import.
-    let _ = std::any::TypeId::of::<IndexMap<(), ()>>();
-
     Value::Object(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn state() -> Value {
+        json!({
+            "turn": 3,
+            "p1": {"hp": 40, "sp": 0, "mp": 0},
+            "p2": {"hp": 40, "sp": 0, "mp": 0},
+            "structures": [{"uid": "5", "player": 1, "xy": [13, 1], "hp": 60,
+                            "type_idx": 0, "upgraded": false, "turn_start_removal": 1}],
+            "mobiles": []
+        })
+    }
+
+    #[test]
+    fn due_refund_survives_wire_roundtrip() {
+        let cfg = SimConfig::load(std::path::Path::new("../data/citadel_config_snapshot.json")).unwrap();
+        let result = handle_request(&json!({"state": state()}), &cfg).unwrap();
+        assert_eq!(result["structures"], json!([]));
+        assert!(result["p1"]["sp"].as_f64().unwrap() > 0.);
+    }
+
+    #[test]
+    fn malformed_coordinates_and_overflows_are_errors() {
+        for (key, value) in [
+            ("player", json!(257)),
+            ("type_idx", json!(4)),
+            ("uid", json!(4294967296_u64)),
+            ("xy", json!([0, 0])),
+            ("xy", json!([13])),
+            ("xy", json!([13, 4294967297_i64])),
+        ] {
+            let mut input = state();
+            input["structures"][0][key] = value;
+            assert!(build_state_from_json(&input).is_err());
+        }
+    }
 }

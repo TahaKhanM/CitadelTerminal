@@ -1,45 +1,42 @@
-"""ActionPlan dataclass + utilities to apply / serialize plans.
+"""One deployment representation for both search rollouts and live submission."""
 
-A plan is a typed sequence of operations that the search evaluates as
-a unit. The plan is feasible iff total SP cost ≤ available SP and
-total MP cost ≤ available MP and every tile is legal.
-
-We keep this representation orthogonal from gamelib so the same plan
-can be:
-  - APPLIED to a live gamelib.GameState (in algo_strategy)
-  - APPLIED to a sim_rs state dict (in search.py for simulation)
-  - SCORED for cost / feasibility (in enumerator.py)
-"""
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import List, Optional, Sequence, Tuple, Union
+from typing import List, Optional, Tuple
 
 from .constants import (
-    ARENA_DIM, ARENA_HALF_Y, MOBILE_IDXS, STRUCTURE_IDXS, SP_RES, MP_RES,
-    REFUND_BASE, REFUND_UPGRADED, cost_for_idx, shorthand_for_idx,
-    starting_hp_for_idx, MOBILE_HP_DEFAULT,
+    ARENA_DIM,
+    ARENA_HALF_Y,
+    MOBILE_IDXS,
+    STRUCTURE_IDXS,
+    cost_for_idx,
+    shorthand_for_idx,
+    starting_hp_for_idx,
 )
+from .state_adapter import _spawn_to_target_edge
 
 # Operation kinds
-KIND_SPAWN_STRUCT = "spawn_struct"   # Place a structure (Wall/Support/Turret)
-KIND_UPGRADE = "upgrade"             # Upgrade an existing or just-spawned structure
-KIND_REMOVE = "remove"               # Mark structure for removal (refund)
-KIND_SPAWN_MOBILE = "spawn_mobile"   # Spawn N copies of a mobile at a tile
+KIND_SPAWN_STRUCT = "spawn_struct"  # Place a structure (Wall/Support/Turret)
+KIND_UPGRADE = "upgrade"  # Upgrade an existing or just-spawned structure
+KIND_REMOVE = "remove"  # Mark structure for removal (refund)
+KIND_SPAWN_MOBILE = "spawn_mobile"  # Spawn N copies of a mobile at a tile
 
 
 @dataclass
 class Op:
     """One typed operation in a plan."""
+
     kind: str
-    unit_idx: int            # 0..5; for KIND_REMOVE/UPGRADE this is unused (-1 ok)
+    unit_idx: int  # 0..5; for KIND_REMOVE/UPGRADE this is unused (-1 ok)
     xy: Tuple[int, int]
-    count: int = 1           # only for KIND_SPAWN_MOBILE; structures always 1
+    count: int = 1  # only for KIND_SPAWN_MOBILE; structures always 1
 
 
 @dataclass
 class ActionPlan:
     """A complete plan for one turn."""
+
     name: str
     ops: List[Op] = field(default_factory=list)
     sp_cost: float = 0.0
@@ -66,18 +63,20 @@ class ActionPlan:
         return [op for op in self.ops if op.kind == KIND_SPAWN_MOBILE]
 
     def structure_ops(self) -> List[Op]:
-        return [op for op in self.ops if op.kind in
-                (KIND_SPAWN_STRUCT, KIND_UPGRADE, KIND_REMOVE)]
+        return [op for op in self.ops if op.kind in (KIND_SPAWN_STRUCT, KIND_UPGRADE, KIND_REMOVE)]
 
     def __repr__(self):
-        return (f"<Plan {self.name!r} ops={len(self.ops)} "
-                f"sp={self.sp_cost:.1f} mp={self.mp_cost:.1f} "
-                f"arch={self.archetype!r}>")
+        return (
+            f"<Plan {self.name!r} ops={len(self.ops)} "
+            f"sp={self.sp_cost:.1f} mp={self.mp_cost:.1f} "
+            f"arch={self.archetype!r}>"
+        )
 
 
 # ---------------------------------------------------------------------------
 # Cost computation
 # ---------------------------------------------------------------------------
+
 
 def compute_costs(plan: ActionPlan, config) -> Tuple[float, float]:
     """Compute total (sp_cost, mp_cost) given a plan and live config.
@@ -92,14 +91,14 @@ def compute_costs(plan: ActionPlan, config) -> Tuple[float, float]:
     """
     sp = 0.0
     mp = 0.0
+    placed = {op.xy: op.unit_idx for op in plan.ops if op.kind == KIND_SPAWN_STRUCT}
     for op in plan.ops:
         if op.kind == KIND_SPAWN_STRUCT:
             sp += cost_for_idx(config, op.unit_idx, upgrade=False)
         elif op.kind == KIND_UPGRADE:
-            # We don't know the unit_idx by xy without looking at the state.
-            # Caller must set unit_idx via add_upgrade_typed when known;
-            # otherwise estimate the average upgrade cost (defensive).
-            sp += op.count * 4.0  # conservative upper bound
+            idx = placed.get(op.xy, op.unit_idx)
+            # For a pre-existing, untyped structure we only know the upper bound.
+            sp += cost_for_idx(config, idx, upgrade=True) if idx in STRUCTURE_IDXS else 4.0
         elif op.kind == KIND_SPAWN_MOBILE:
             mp += op.count * cost_for_idx(config, op.unit_idx, upgrade=False)
         # KIND_REMOVE costs nothing
@@ -114,6 +113,7 @@ def attach_costs(plan: ActionPlan, config) -> ActionPlan:
 # ---------------------------------------------------------------------------
 # Apply to live gamelib.GameState (for algo_strategy.on_turn final commit)
 # ---------------------------------------------------------------------------
+
 
 def apply_to_game_state(plan: ActionPlan, gs, config) -> dict:
     """Apply each op to a live gamelib.GameState.
@@ -148,21 +148,7 @@ def apply_to_game_state(plan: ActionPlan, gs, config) -> dict:
         except Exception:
             pass
 
-    # 2. Removes (return refund delayed; engine handles).
-    for op in plan.ops:
-        if op.kind != KIND_REMOVE:
-            continue
-        xy = list(op.xy)
-        if not gs.game_map.in_arena_bounds(xy):
-            continue
-        try:
-            n = gs.attempt_remove(xy)
-            if n:
-                removed += 1
-        except Exception:
-            pass
-
-    # 3. Upgrades.
+    # 2. Upgrades.
     for op in plan.ops:
         if op.kind != KIND_UPGRADE:
             continue
@@ -173,6 +159,20 @@ def apply_to_game_state(plan: ActionPlan, gs, config) -> dict:
             n = gs.attempt_upgrade(xy)
             if n:
                 upgraded += 1
+        except Exception:
+            pass
+
+    # 3. Removes (return refund delayed; engine handles).
+    for op in plan.ops:
+        if op.kind != KIND_REMOVE:
+            continue
+        xy = list(op.xy)
+        if not gs.game_map.in_arena_bounds(xy):
+            continue
+        try:
+            n = gs.attempt_remove(xy)
+            if n:
+                removed += 1
         except Exception:
             pass
 
@@ -194,8 +194,10 @@ def apply_to_game_state(plan: ActionPlan, gs, config) -> dict:
             pass
 
     return {
-        "placed_struct": placed_struct, "placed_mobile": placed_mobile,
-        "upgraded": upgraded, "removed": removed,
+        "placed_struct": placed_struct,
+        "placed_mobile": placed_mobile,
+        "upgraded": upgraded,
+        "removed": removed,
     }
 
 
@@ -203,9 +205,16 @@ def apply_to_game_state(plan: ActionPlan, gs, config) -> dict:
 # Apply to sim_rs state dict (for search.py simulation)
 # ---------------------------------------------------------------------------
 
-def apply_to_state_dict(plan: ActionPlan, state_dict: dict, my_player: int,
-                        config, *, deduct_resources: bool = True,
-                        next_uid_seed: Optional[int] = None) -> int:
+
+def apply_to_state_dict(
+    plan: ActionPlan,
+    state_dict: dict,
+    my_player: int,
+    config,
+    *,
+    deduct_resources: bool = True,
+    next_uid_seed: Optional[int] = None,
+) -> int:
     """Mutate a sim_rs schema dict to reflect this plan applied at deploy.
 
     - Adds new structures (with full HP) to state_dict["structures"]
@@ -274,15 +283,16 @@ def apply_to_state_dict(plan: ActionPlan, state_dict: dict, my_player: int,
         if deduct_resources:
             sp_remaining -= cost
         s["upgraded"] = True
-        # Bump HP to upgraded start health so sim accounts for the buff.
+        # The engine replaces the object. Absolute damage carries over,
+        # but removal orders and the old object's targeting priority do not.
         upg_hp = starting_hp_for_idx(config, idx, upgrade=True)
-        # Preserve any existing damage as a fraction.
-        base_hp = starting_hp_for_idx(config, idx, upgrade=False)
-        if base_hp > 0:
-            cur_frac = float(s.get("hp", base_hp)) / base_hp
-        else:
-            cur_frac = 1.0
-        s["hp"] = float(upg_hp * max(0.0, min(1.0, cur_frac)))
+        base_hp = starting_hp_for_idx(config, idx)
+        s["hp"] = min(upg_hp, float(s["hp"]) + upg_hp - base_hp)
+        s["turn_start_removal"] = None
+        s["uid"] = str(next_uid_seed)
+        next_uid_seed += 1
+        state_dict["structures"].remove(s)
+        state_dict["structures"].append(s)
 
     # 3. Removes.
     for op in plan.ops:
@@ -292,7 +302,8 @@ def apply_to_state_dict(plan: ActionPlan, state_dict: dict, my_player: int,
         s = by_xy.get(xy)
         if s is None or s.get("player") != my_player:
             continue
-        s["turn_start_removal"] = int(state_dict.get("turn", 0))
+        if s.get("turn_start_removal") is None:
+            s["turn_start_removal"] = int(state_dict.get("turn", 0))
 
     # 4. Mobile spawns.
     for op in plan.ops:
@@ -302,33 +313,40 @@ def apply_to_state_dict(plan: ActionPlan, state_dict: dict, my_player: int,
             continue
         cost = cost_for_idx(config, op.unit_idx)
         x, y = int(op.xy[0]), int(op.xy[1])
+        if (x, y) in by_xy or not 0 <= x < ARENA_DIM:
+            continue
+        edge_y = 13 - x if x < ARENA_HALF_Y else x - 14
+        if y != (edge_y if my_player == 1 else 27 - edge_y):
+            continue
         target_edge = _spawn_to_target_edge(x, y, my_player)
         for _ in range(int(op.count)):
             if deduct_resources and mp_remaining + 1e-9 < cost:
                 break
             if deduct_resources:
                 mp_remaining -= cost
-            hp = MOBILE_HP_DEFAULT.get(op.unit_idx, 15.0)
-            state_dict.setdefault("mobiles", []).append({
-                "xy": [x, y],
-                "type_idx": int(op.unit_idx),
-                "hp": float(hp),
-                "shield": 0.0,
-                "uid": str(next_uid_seed),
-                "player": int(my_player),
-                "spawn_xy": [x, y],
-                "target_edge": int(target_edge),
-                "steps_taken": 0,
-                "move_buildup": 0.0,
-                "last_move": 0,
-                "finished_navigating": False,
-                "reached_target": False,
-                "breached": False,
-            })
+            hp = starting_hp_for_idx(config, op.unit_idx)
+            state_dict.setdefault("mobiles", []).append(
+                {
+                    "xy": [x, y],
+                    "type_idx": int(op.unit_idx),
+                    "hp": float(hp),
+                    "shield": 0.0,
+                    "uid": str(next_uid_seed),
+                    "player": int(my_player),
+                    "spawn_xy": [x, y],
+                    "target_edge": int(target_edge),
+                    "steps_taken": 0,
+                    "move_buildup": 0.0,
+                    "last_move": 0,
+                    "finished_navigating": False,
+                    "reached_target": False,
+                    "breached": False,
+                }
+            )
             next_uid_seed += 1
 
     if deduct_resources:
-        # Round to engine's float32 resolution.
+        # Resource balances use tenths.
         state_dict[side_key]["sp"] = float(round(sp_remaining, 1))
         state_dict[side_key]["mp"] = float(round(mp_remaining, 1))
 
@@ -337,8 +355,7 @@ def apply_to_state_dict(plan: ActionPlan, state_dict: dict, my_player: int,
 
 def _max_uid(state_dict: dict) -> int:
     m = 1_000_000  # base seed (matches state_adapter convention)
-    for u in (state_dict.get("structures", []) +
-              state_dict.get("mobiles", [])):
+    for u in state_dict.get("structures", []) + state_dict.get("mobiles", []):
         try:
             v = int(u.get("uid", 0))
             if v > m:
@@ -348,21 +365,15 @@ def _max_uid(state_dict: dict) -> int:
     return m
 
 
-def _spawn_to_target_edge(x: int, y: int, player: int) -> int:
-    """Mirror of state_adapter._spawn_to_target_edge.
-
-    Edge IDs match vendored_sim/map.py:
-      EDGE_TOP_RIGHT=0, EDGE_TOP_LEFT=1, EDGE_BOTTOM_LEFT=2, EDGE_BOTTOM_RIGHT=3.
-    """
-    HALF = 14
-    if y < HALF:
-        return 0 if x < HALF else 1   # bottom spawns target top edges
-    return 3 if x < HALF else 2       # top spawns target bottom edges
-
-
 __all__ = [
-    "Op", "ActionPlan",
-    "KIND_SPAWN_STRUCT", "KIND_UPGRADE", "KIND_REMOVE", "KIND_SPAWN_MOBILE",
-    "compute_costs", "attach_costs",
-    "apply_to_game_state", "apply_to_state_dict",
+    "Op",
+    "ActionPlan",
+    "KIND_SPAWN_STRUCT",
+    "KIND_UPGRADE",
+    "KIND_REMOVE",
+    "KIND_SPAWN_MOBILE",
+    "compute_costs",
+    "attach_costs",
+    "apply_to_game_state",
+    "apply_to_state_dict",
 ]

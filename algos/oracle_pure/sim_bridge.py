@@ -1,33 +1,7 @@
-"""sim_bridge — drives the static sim_rs binary via stdio IPC.
+"""Run the optional native simulator over a persistent JSON lines connection.
 
-Why this exists:
-  The PyO3 wheel (sim_rs.simulate_action_phase_py) is platform + Python-
-  version specific and can't be cross-shipped from local conda to the
-  competition server. A statically-linked Linux x64 musl binary CAN be
-  bundled (~550 KB, no glibc/Python ABI dependency). This module is the
-  glue: at game start, spawn the binary as a long-lived subprocess; per
-  sim, send a JSON request line and read a JSON response line.
-
-Performance ceiling: the binary itself runs at ~14.6 K sims/s native
-(per algos/athena/sim/SIM_PARITY.md). IPC adds JSON serialize+pipe
-roundtrip (~1-3 ms per call for typical state sizes). Net throughput
-should be 200-500 sims/s — slower than in-process PyO3 (~14.6 K) but
-much faster than the pure-Python pysim path (~376 sims/s) when both
-include planner overhead, and crucially: WORKS ON THE LIVE SERVER.
-
-Architecture:
-  - Single global process. Started lazily on first call. Shared across
-    all sim_eval calls in the algo.
-  - Request IDs are monotonic so out-of-order responses are detected
-    (currently we read sync — one request, one response — but the
-    binary supports interleaving for future batch optimization).
-  - On any IPC error, the bridge marks itself unavailable and downstream
-    callers (evaluate_action_phase) fall through to pysim.
-
-Public API:
-  - sim_bridge_available() -> bool
-  - simulate_action_phase_via_bridge(state_dict, config_path) -> dict
-  - shutdown_bridge() (test/teardown)
+Each reply must match the request ID. A process failure disables the bridge
+for the rest of the match, leaving the Python simulator available.
 """
 from __future__ import annotations
 

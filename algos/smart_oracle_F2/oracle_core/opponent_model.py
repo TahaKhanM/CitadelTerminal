@@ -1,53 +1,27 @@
-"""Empirical opponent model for oracle_pure.
+"""Rank observed and synthetic responses using empirical frequency weights.
 
-The model returns K diverse, plausible opponent ActionPlans for the
-current game state. It is conditioned on observable features:
-
-    bucket_key = (turn_band, opp_mp_band, our_mp_band, breach_band)
-
-Two data sources combine:
-
-1. PRIOR — built offline by `tools/build_opp_model.py` from the 427
-   ranked replays in `Ranked Replays/`. Cached in
-   `data/opp_model_priors.json`. Each bucket holds a list of
-   `(action_signature, weight)` pairs.
-
-2. POSTERIOR — built online from the current opponent's observed
-   action frames. As we accumulate observations of THIS opponent's
-   deployment behavior, we increase confidence in their patterns.
-
-Sampling: for K opponent samples, return K plans drawn (with
-replacement) from a weighted blend of prior + posterior. If both are
-empty for the current bucket, fall back to UNIFORM-OVER-FEASIBLE
-(call the enumerator from the opp's side and sample uniformly).
-
-Action signature schema (compact, JSON-friendly)::
-
-    {
-      "scout_count": int, "demo_count": int, "int_count": int,
-      "scout_launcher": str,   # "L_corner", "L_mid", "L_diag", "center", "R_diag", "R_mid", "R_corner"
-      "demo_launcher":  str,
-      "int_launcher":   str,
-    }
-
-A plan is then materialized by mapping the launcher bucket to a
-canonical TOP-edge tile (mirrored from the bottom edge enumerator).
+The deployed prior groups 427 replays by turn and both players' MP, with
+all observations in the zero-breach band. Online counts also condition on
+breaches. Outside the recorded buckets only online and synthetic modes
+are available. The random seed controls the tile within a launch region.
 """
+
 from __future__ import annotations
 
 import json
 import random
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
-from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from .constants import (
-    ARENA_DIM, ARENA_HALF_Y, DEMOLISHER_IDX, INTERCEPTOR_IDX, SCOUT_IDX,
+    ARENA_DIM,
+    DEMOLISHER_IDX,
+    INTERCEPTOR_IDX,
+    SCOUT_IDX,
     cost_for_idx,
 )
 from .plan import ActionPlan
-
 
 # ---------------------------------------------------------------------------
 # Top-edge launcher mirror (opp spawns from y >= 14)
@@ -62,11 +36,11 @@ ALL_OPP_LAUNCHERS = TOP_LEFT_EDGE + TOP_RIGHT_EDGE
 # Launcher buckets keyed by approximate x position
 LAUNCHER_BUCKETS = {
     "L_corner": [(0, 14), (1, 15), (2, 16)],
-    "L_mid":    [(3, 17), (4, 18), (5, 19)],
-    "L_diag":   [(6, 20), (7, 21), (8, 22)],
-    "center":   [(11, 25), (12, 26), (13, 27), (14, 27), (15, 26), (16, 25)],
-    "R_diag":   [(19, 22), (20, 21), (21, 20)],
-    "R_mid":    [(22, 19), (23, 18), (24, 17)],
+    "L_mid": [(3, 17), (4, 18), (5, 19)],
+    "L_diag": [(6, 20), (7, 21), (8, 22)],
+    "center": [(11, 25), (12, 26), (13, 27), (14, 27), (15, 26), (16, 25)],
+    "R_diag": [(19, 22), (20, 21), (21, 20)],
+    "R_mid": [(22, 19), (23, 18), (24, 17)],
     "R_corner": [(25, 16), (26, 15), (27, 14)],
 }
 
@@ -90,6 +64,7 @@ def _x_to_launcher_bucket(x: int) -> str:
 # ---------------------------------------------------------------------------
 # Bucketing
 # ---------------------------------------------------------------------------
+
 
 def _band_turn(turn: int) -> str:
     if turn < 5:
@@ -123,15 +98,17 @@ def _band_breach(count: int) -> str:
     return "br3p"
 
 
-def bucket_key(turn: int, opp_mp: float, our_mp: float, recent_breaches: int
-               ) -> str:
+def bucket_key(turn: int, opp_mp: float, our_mp: float, recent_breaches: int) -> str:
     """Return a stable string key for a bucket."""
-    return f"{_band_turn(turn)}|{_band_mp(opp_mp)}|{_band_mp(our_mp)}|{_band_breach(recent_breaches)}"
+    return (
+        f"{_band_turn(turn)}|{_band_mp(opp_mp)}|{_band_mp(our_mp)}|{_band_breach(recent_breaches)}"
+    )
 
 
 # ---------------------------------------------------------------------------
 # Signature representation
 # ---------------------------------------------------------------------------
+
 
 @dataclass(frozen=True)
 class ActionSignature:
@@ -143,8 +120,14 @@ class ActionSignature:
     int_launcher: Optional[str] = None
 
     def as_tuple(self) -> Tuple:
-        return (self.scout_count, self.demo_count, self.int_count,
-                self.scout_launcher, self.demo_launcher, self.int_launcher)
+        return (
+            self.scout_count,
+            self.demo_count,
+            self.int_count,
+            self.scout_launcher,
+            self.demo_launcher,
+            self.int_launcher,
+        )
 
     def is_empty(self) -> bool:
         return self.scout_count == 0 and self.demo_count == 0 and self.int_count == 0
@@ -152,7 +135,8 @@ class ActionSignature:
 
 def _sig_to_dict(sig: ActionSignature) -> Dict[str, Any]:
     return {
-        "scout_count": sig.scout_count, "demo_count": sig.demo_count,
+        "scout_count": sig.scout_count,
+        "demo_count": sig.demo_count,
         "int_count": sig.int_count,
         "scout_launcher": sig.scout_launcher,
         "demo_launcher": sig.demo_launcher,
@@ -175,65 +159,38 @@ def _sig_from_dict(d: Dict[str, Any]) -> ActionSignature:
 # Materialize a signature into an ActionPlan (opp_player perspective)
 # ---------------------------------------------------------------------------
 
-def _pick_launcher_tile(bucket_name: str, rng: random.Random,
-                        legal_filter=None) -> Tuple[int, int]:
-    """Pick a representative tile from a launcher bucket."""
-    tiles = LAUNCHER_BUCKETS.get(bucket_name) or LAUNCHER_BUCKETS["center"]
-    if legal_filter:
-        legal = [t for t in tiles if legal_filter(*t)]
-        if legal:
-            return rng.choice(legal)
-    return rng.choice(tiles)
 
-
-def materialize_signature(sig: ActionSignature, opp_player: int,
-                          rng: random.Random,
-                          legal_filter=None,
-                          mp_budget: float = 1e9,
-                          config=None) -> ActionPlan:
-    """Build an ActionPlan from a signature for the opponent player.
-
-    legal_filter(x, y) -> bool indicates whether spawn tile is legal
-    in current state (top-edge tile is unblocked). If None, no filter.
-
-    mp_budget caps how many units we actually spawn (truncate signature
-    if opp doesn't have enough MP).
-    """
+def materialize_signature(
+    sig: ActionSignature,
+    opp_player: int,
+    rng: random.Random,
+    legal_filter=None,
+    mp_budget: float = 1e9,
+    config=None,
+) -> ActionPlan:
+    """Place affordable units on free edge tiles in the requested region."""
     plan = ActionPlan(name=f"opp:{sig.as_tuple()}", archetype="opp_sig")
-
-    scout_cost = cost_for_idx(config or {}, SCOUT_IDX) if config else 1.0
-    demo_cost = cost_for_idx(config or {}, DEMOLISHER_IDX) if config else 3.0
-    int_cost = cost_for_idx(config or {}, INTERCEPTOR_IDX) if config else 1.0
-
-    # Track total MP spent
-    mp_spent = 0.0
-
-    if sig.scout_count > 0 and sig.scout_launcher:
-        x, y = _pick_launcher_tile(sig.scout_launcher, rng, legal_filter)
-        n = min(sig.scout_count, int((mp_budget - mp_spent) // max(scout_cost, 1e-6)))
+    for idx, count, bucket in (
+        (SCOUT_IDX, sig.scout_count, sig.scout_launcher),
+        (DEMOLISHER_IDX, sig.demo_count, sig.demo_launcher),
+        (INTERCEPTOR_IDX, sig.int_count, sig.int_launcher),
+    ):
+        if not count or not bucket:
+            continue
+        tiles = LAUNCHER_BUCKETS[bucket]
+        if opp_player == 1:
+            tiles = [(x, ARENA_DIM - 1 - y) for x, y in tiles]
+        if legal_filter:
+            tiles = [xy for xy in tiles if legal_filter(*xy)]
+        if not tiles:
+            continue
+        cost = cost_for_idx(config, idx)
+        n = min(count, int((mp_budget - plan.mp_cost + 1e-9) / cost))
         if n > 0:
-            plan.add_mobile(SCOUT_IDX, x, y, n)
-            mp_spent += n * scout_cost
-    if sig.demo_count > 0 and sig.demo_launcher:
-        x, y = _pick_launcher_tile(sig.demo_launcher, rng, legal_filter)
-        n = min(sig.demo_count, int((mp_budget - mp_spent) // max(demo_cost, 1e-6)))
-        if n > 0:
-            plan.add_mobile(DEMOLISHER_IDX, x, y, n)
-            mp_spent += n * demo_cost
-    if sig.int_count > 0 and sig.int_launcher:
-        x, y = _pick_launcher_tile(sig.int_launcher, rng, legal_filter)
-        n = min(sig.int_count, int((mp_budget - mp_spent) // max(int_cost, 1e-6)))
-        if n > 0:
-            plan.add_mobile(INTERCEPTOR_IDX, x, y, n)
-            mp_spent += n * int_cost
-
-    plan.mp_cost = mp_spent
+            plan.add_mobile(idx, *rng.choice(tiles), n)
+            plan.mp_cost += n * cost
     return plan
 
-
-# ---------------------------------------------------------------------------
-# OpponentModel — the live class
-# ---------------------------------------------------------------------------
 
 class OpponentModel:
     """Empirical opp action distribution conditioned on bucket key.
@@ -246,10 +203,13 @@ class OpponentModel:
         — return k materialized opp ActionPlans for the current state
     """
 
-    def __init__(self, prior_path: Optional[str] = None,
-                 prior_weight: float = 1.0,
-                 min_obs_for_posterior_dominance: int = 3,
-                 rng_seed: Optional[int] = None):
+    def __init__(
+        self,
+        prior_path: Optional[str] = None,
+        prior_weight: float = 1.0,
+        min_obs_for_posterior_dominance: int = 3,
+        rng_seed: Optional[int] = None,
+    ):
         self.prior: Dict[str, List[Tuple[ActionSignature, float]]] = {}
         self.posterior: Dict[str, Counter] = defaultdict(Counter)
         self.prior_weight = prior_weight
@@ -263,19 +223,14 @@ class OpponentModel:
         self.fallback_count = 0
 
     def _load_prior(self, path: str) -> None:
-        try:
-            with open(path) as f:
-                data = json.load(f)
-        except Exception:
-            return
+        with open(path) as f:
+            data = json.load(f)
         for bk, sigs in data.items():
-            self.prior[bk] = [
-                (_sig_from_dict(s["sig"]), float(s.get("weight", 1.0)))
-                for s in sigs
-            ]
+            self.prior[bk] = [(_sig_from_dict(s["sig"]), float(s.get("weight", 1.0))) for s in sigs]
 
-    def observe(self, turn: int, our_mp: float, opp_mp: float,
-                recent_breaches: int, sig: ActionSignature) -> None:
+    def observe(
+        self, turn: int, our_mp: float, opp_mp: float, recent_breaches: int, sig: ActionSignature
+    ) -> None:
         bk = bucket_key(turn, opp_mp, our_mp, recent_breaches)
         self.posterior[bk][sig] += 1
         self.observation_count += 1
@@ -289,11 +244,18 @@ class OpponentModel:
             "fallbacks": self.fallback_count,
         }
 
-    def sample(self, game_state, *, our_mp: float, opp_mp: float,
-               recent_breaches: int, k: int = 8,
-               opp_player: int = 2,
-               config=None) -> List[ActionPlan]:
-        """Return k diverse opp ActionPlans for the current state."""
+    def sample(
+        self,
+        game_state,
+        *,
+        our_mp: float,
+        opp_mp: float,
+        recent_breaches: int,
+        k: int = 8,
+        opp_player: int = 2,
+        config=None,
+    ) -> List[ActionPlan]:
+        """Return up to k affordable plans in descending weight order."""
         turn = int(getattr(game_state, "turn_number", 0))
         bk = bucket_key(turn, opp_mp, our_mp, recent_breaches)
         self.bucket_lookups += 1
@@ -304,89 +266,45 @@ class OpponentModel:
                 return False
             return not game_state.contains_stationary_unit([x, y])
 
-        sigs_with_weights = self._sigs_for_bucket(bk)
-        # Always include "no offense" signature so search can compare against
-        # opp doing nothing.
-        sigs_with_weights = sigs_with_weights + [
-            (ActionSignature(), 0.5),
-        ]
-        # Inject DIVERSE adversarial samples to guard against opp picking
-        # a plan we haven't seen in the prior. This is critical because
-        # the prior is biased toward center attacks (empirical from 427
-        # ranked replays), but adaptive opps (like heuristic_v1) attack
-        # the side they detect is weakest. The search must consider
-        # these threats EVEN IF the prior doesn't include them.
-        if opp_mp >= 1:
-            n_scouts_max = int(opp_mp)
-            # Center scout rush (max-MP)
-            sigs_with_weights.append(
-                (ActionSignature(scout_count=n_scouts_max, scout_launcher="center"), 0.8)
-            )
-            # Right-corner scout rush (corner / corner_R)
-            sigs_with_weights.append(
-                (ActionSignature(scout_count=n_scouts_max, scout_launcher="R_corner"), 0.4)
-            )
-            # Left-corner scout rush
-            sigs_with_weights.append(
-                (ActionSignature(scout_count=n_scouts_max, scout_launcher="L_corner"), 0.4)
-            )
-            # Right-mid corner (where heuristic_v1's [24,10] would map)
-            sigs_with_weights.append(
-                (ActionSignature(scout_count=n_scouts_max, scout_launcher="R_mid"), 0.4)
-            )
-            # Left-mid corner
-            sigs_with_weights.append(
-                (ActionSignature(scout_count=n_scouts_max, scout_launcher="L_mid"), 0.4)
-            )
-        # Demolisher push samples (opp can field demos at MP >= 3).
-        # We MUST sample demos because they target structures and force
-        # us to value walls (which absorb demo damage). If we never see
-        # demos in samples, the search undervalues walls and the
-        # snorkeldink-style demo-funnel demolishes our defense.
-        if opp_mp >= 3:
-            n_demo = max(1, int(opp_mp / 3))
-            for launcher in ("center", "L_corner", "R_corner", "L_mid", "R_mid"):
-                sigs_with_weights.append(
-                    (ActionSignature(demo_count=n_demo, demo_launcher=launcher), 0.3)
-                )
-        # Filter out signatures that exceed opp MP budget
-        viable = [(sig, w) for sig, w in sigs_with_weights
-                  if self._sig_mp_cost(sig, config) <= opp_mp + 1e-6]
-        if not viable:
-            self.fallback_count += 1
-            viable = [(ActionSignature(), 1.0)]
+        # Frequencies and stress cases can describe the same action. Merge
+        # their weights before truncating so the shortlist keeps distinct modes.
+        ranked = Counter()
+        for sig, weight in self._sigs_for_bucket(bk):
+            ranked[sig] += weight
+        ranked[ActionSignature()] += 0.5
+        for unit, fields, weight in (
+            (SCOUT_IDX, "scout", 0.4),
+            (DEMOLISHER_IDX, "demo", 0.3),
+        ):
+            count = int(opp_mp // cost_for_idx(config, unit))
+            if count < 1:
+                continue
+            for bucket in ("center", "R_corner", "L_corner", "R_mid", "L_mid"):
+                sig = ActionSignature(**{fields + "_count": count, fields + "_launcher": bucket})
+                ranked[sig] += 0.8 if unit == SCOUT_IDX and bucket == "center" else weight
 
-        # Deterministic top-weight modes, with seeded launcher-tile choices.
-        # These are representative scenarios, not iid posterior samples.
-        out: List[ActionPlan] = []
-        for sig, _ in sorted(viable, key=lambda sw: -sw[1])[:max(0, k)]:
-            out.append(materialize_signature(
-                sig, opp_player=opp_player, rng=self.rng,
-                legal_filter=legal_filter, mp_budget=opp_mp, config=config,
-            ))
+        out = []
+        for sig, _ in ranked.most_common():
+            if len(out) >= k:
+                break
+            if self._sig_mp_cost(sig, config) > opp_mp + 1e-6:
+                continue
+            plan = materialize_signature(
+                sig, opp_player, self.rng, legal_filter, mp_budget=opp_mp, config=config
+            )
+            if not sig.is_empty() and not plan.has_mobiles():
+                continue
+            out.append(plan)
         return out
 
     def _sigs_for_bucket(self, bk: str) -> List[Tuple[ActionSignature, float]]:
-        """Combine prior + posterior weighted by observation strength."""
-        prior_list = self.prior.get(bk, [])
-        post_counter = self.posterior.get(bk, Counter())
-        post_total = sum(post_counter.values())
-
-        out: List[Tuple[ActionSignature, float]] = []
-        # Decide blend: posterior dominates if we have ≥N observations.
-        if post_total >= self.min_obs_for_posterior_dominance:
-            # Posterior alone (with small prior contribution if any)
-            for sig, count in post_counter.items():
-                out.append((sig, float(count)))
-            for sig, w in prior_list:
-                out.append((sig, w * 0.2))
-        else:
-            # Prior dominates
-            for sig, w in prior_list:
-                out.append((sig, w * self.prior_weight))
-            for sig, count in post_counter.items():
-                out.append((sig, float(count)))
-        return out
+        """Downweight historical counts after three in-game observations."""
+        observations = self.posterior.get(bk, Counter())
+        weight = self.prior_weight
+        if sum(observations.values()) >= self.min_obs_for_posterior_dominance:
+            weight *= 0.2
+        historical = [(sig, w * weight) for sig, w in self.prior.get(bk, [])]
+        return historical + list(observations.items())
 
     def _sig_mp_cost(self, sig: ActionSignature, config) -> float:
         if config is None:
@@ -395,14 +313,13 @@ class OpponentModel:
             scout_cost = cost_for_idx(config, SCOUT_IDX)
             demo_cost = cost_for_idx(config, DEMOLISHER_IDX)
             int_cost = cost_for_idx(config, INTERCEPTOR_IDX)
-        return (sig.scout_count * scout_cost +
-                sig.demo_count * demo_cost +
-                sig.int_count * int_cost)
+        return sig.scout_count * scout_cost + sig.demo_count * demo_cost + sig.int_count * int_cost
 
 
 # ---------------------------------------------------------------------------
 # Frame-aggregator — translate per-frame events into a per-turn signature
 # ---------------------------------------------------------------------------
+
 
 @dataclass
 class TurnObserver:
@@ -411,6 +328,7 @@ class TurnObserver:
     Reset at the start of each turn (via reset()), feed each action_frame's
     spawn events via consume(), then read the final signature with snapshot().
     """
+
     self_player_id: int = 1  # action-frame convention (1=us, 2=opp)
     scout_spawns: List[Tuple[int, int]] = field(default_factory=list)
     demo_spawns: List[Tuple[int, int]] = field(default_factory=list)
@@ -445,6 +363,7 @@ class TurnObserver:
 
     def snapshot(self) -> ActionSignature:
         """Return the per-turn signature aggregated so far."""
+
         def primary_launcher(spawns: List[Tuple[int, int]]) -> Optional[str]:
             if not spawns:
                 return None
@@ -462,7 +381,12 @@ class TurnObserver:
 
 
 __all__ = [
-    "OpponentModel", "ActionSignature", "TurnObserver",
-    "bucket_key", "materialize_signature",
-    "LAUNCHER_BUCKETS", "TOP_LEFT_EDGE", "TOP_RIGHT_EDGE",
+    "OpponentModel",
+    "ActionSignature",
+    "TurnObserver",
+    "bucket_key",
+    "materialize_signature",
+    "LAUNCHER_BUCKETS",
+    "TOP_LEFT_EDGE",
+    "TOP_RIGHT_EDGE",
 ]

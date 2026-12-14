@@ -299,6 +299,39 @@ impl SimState {
         }
     }
 
+    /// Validate freshly deserialised units before indexing the fixed-size
+    /// pathfinder tables. The wire format stores removal orders per structure.
+    pub fn finish_loading(&mut self) -> Result<(), String> {
+        use crate::map::on_diamond;
+        self.pending_removal_xys.clear();
+        for (&xy, s) in &self.structures {
+            if !on_diamond(xy.0, xy.1)
+                || !(0..=2).contains(&s.type_idx)
+                || !(1..=2).contains(&s.player)
+                || !s.hp.is_finite()
+            {
+                return Err(format!("invalid structure at {xy:?}"));
+            }
+            if s.turn_start_removal.is_some() {
+                self.pending_removal_xys.insert(xy, ());
+            }
+        }
+        for m in &self.mobiles {
+            if !on_diamond(m.xy.0, m.xy.1)
+                || !on_diamond(m.spawn_xy.0, m.spawn_xy.1)
+                || !(3..=5).contains(&m.type_idx)
+                || !(1..=2).contains(&m.player)
+                || !(0..=3).contains(&m.target_edge)
+                || !m.hp.is_finite()
+                || !m.shield.is_finite()
+                || !m.move_buildup.is_finite()
+            {
+                return Err(format!("invalid mobile at {:?}", m.xy));
+            }
+        }
+        Ok(())
+    }
+
     /// Look up the structure at a tile. Engine citation: engine allows only
     /// one structure per tile (see `BlocksUnitsComponent.java`).
     pub fn struct_at(&self, xy: (i32, i32)) -> Option<&Structure> {
@@ -324,6 +357,10 @@ impl SimState {
             if existing.uid == s.uid {
                 self.structures.shift_remove(&xy);
                 self.pending_removal_xys.shift_remove(&xy);
+                self.scratch.structures_dirty = true;
+                for pf in self.pathfinders.iter_mut().flatten() {
+                    pf.remove(xy.0, xy.1);
+                }
             }
         }
     }

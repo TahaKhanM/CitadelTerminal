@@ -1,55 +1,30 @@
-"""Plan enumerator for oracle_pure.
+"""Combine affordable defence templates with open launch sites and unit counts.
 
-Generates candidate ActionPlans for the current turn. Goal: produce
-≥500 distinct, feasible plans on a typical mid-game turn so the
-search has real choices to evaluate. Plans cover:
-
-  Defense atoms:
-    - corner walls / corner turrets
-    - center turret anchors at y=11
-    - wall row at y=12 (with launch gaps)
-    - sidelane turrets at y=9
-    - diagonal reinforcement turrets at y=11 outside the anchors
-    - support back-row (base + upgraded)
-    - second-ring turrets
-    - upgrade-only variants (upgrade existing damaged structures)
-    - refund-and-replace (remove damaged structure, place replacement)
-    - reactive patches (turret near a recent breach tile)
-    - empty (do nothing on defense)
-
-  Offense atoms:
-    - scout rushes from many launchers × multiple batch sizes
-    - demolisher rushes
-    - interceptor screens (anti-rush)
-    - mixed waves (1 demo + N scouts; N supports + scouts)
-    - "hold all MP" (zero-cost, opportunity-cost comparison)
-
-The enumerator does NOT decide; it only PROPOSES. Every proposal is
-gated by tile-legality + budget feasibility BEFORE being returned.
-
-NB: the v13 skeleton is included as ONE template among many. The
-search picks it only if sim_rs evaluation says it's actually best
-for the current state. Including it as a candidate is required so
-the search can find it; hardcoding it as the default would defeat
-the purpose.
+The order matters because search stops generating candidates at max_plans.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
-from itertools import product
 from typing import List, Optional, Sequence, Tuple
 
 from .constants import (
-    ARENA_DIM, ARENA_HALF_Y, BOTTOM_LEFT_EDGE, BOTTOM_RIGHT_EDGE,
-    DEMOLISHER_IDX, INTERCEPTOR_IDX, MOBILE_IDXS, MP_RES, SCOUT_IDX,
-    SP_RES, STRUCTURE_IDXS, SUPPORT_IDX, TURRET_IDX, WALL_IDX,
-    cost_for_idx, shorthand_for_idx, starting_hp_for_idx,
+    ARENA_DIM,
+    ARENA_HALF_Y,
+    BOTTOM_LEFT_EDGE,
+    BOTTOM_RIGHT_EDGE,
+    DEMOLISHER_IDX,
+    INTERCEPTOR_IDX,
+    MP_RES,
+    SCOUT_IDX,
+    SP_RES,
+    SUPPORT_IDX,
+    TURRET_IDX,
+    WALL_IDX,
+    cost_for_idx,
 )
 from .plan import (
-    ActionPlan, KIND_REMOVE, KIND_SPAWN_MOBILE, KIND_SPAWN_STRUCT,
-    KIND_UPGRADE, Op, attach_costs, compute_costs,
+    KIND_SPAWN_STRUCT,
+    ActionPlan,
 )
-
 
 # I-S6 — Smart-refund constants (probe-driven trap mitigation)
 #
@@ -330,10 +305,11 @@ def _gen_refund_smart(game_state, config) -> List[ActionPlan]:
     # Defensive imports — keep this function isolated from sim_eval at
     # module import time so test suites that don't need sim still load.
     try:
+        from .sim_eval import _bridge_or_pysim, _default_config_path, _get_sim_rs
         from .state_adapter import adapt_game_state
-        from .sim_eval import _bridge_or_pysim, _get_sim_rs, _default_config_path
         from .viability_probe import (
-            PROBE_SCOUT_COUNT, _shallow_clone_state, probe_offense_viability,
+            _shallow_clone_state,
+            probe_offense_viability,
         )
     except Exception:
         # If sim infrastructure isn't importable (e.g. during partial
@@ -474,7 +450,6 @@ def _enumerate_defense_templates(game_state, config, sp_budget: float,
     unaffected.
     """
     plans: List[ActionPlan] = []
-    turn = game_state.turn_number
 
     # 1. EMPTY (just save SP — useful for early-game banking)
     p = ActionPlan(name="defense:none", archetype="none")
@@ -1104,14 +1079,15 @@ def enumerate_plans(game_state, config, *,
     defenses_ordered = smart_refund_defenses + other_defenses
 
     out: List[ActionPlan] = []
+    # The current board and MP budget are common to all defence templates.
+    offenses = _enumerate_offense_options(game_state, config, mp_budget=mp)
     for d in defenses_ordered:
-        sp_left = sp - d.sp_cost
-        if sp_left < -1e-9:
+        if d.sp_cost > sp + 1e-9:
             continue
-        offenses = _enumerate_offense_options(
-            game_state, config, mp_budget=mp,
-        )
+        blocked = {op.xy for op in d.ops if op.kind == KIND_SPAWN_STRUCT}
         for o in offenses:
+            if any(op.xy in blocked for op in o.mobile_ops()):
+                continue
             combo = ActionPlan(
                 name=f"{d.name}|{o.name}",
                 archetype=f"{d.archetype}+{o.archetype}",

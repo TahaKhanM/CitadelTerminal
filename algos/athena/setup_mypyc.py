@@ -13,7 +13,7 @@ delete the .so files and the `build/` directory.
 """
 
 from mypyc.build import mypycify
-from setuptools import Extension, setup
+from setuptools import setup
 
 
 TARGETS = [
@@ -24,20 +24,11 @@ TARGETS = [
 ]
 
 
-# Plain C extension for the attack-system hot path — sidesteps mypyc's
-# boxed Any attribute-access overhead.
-fastsim_ext = Extension(
-    "sim._fastsim",
-    sources=["sim/_fastsim.c"],
-    extra_compile_args=["-O3"],
-)
-
-
 setup(
     name="simcore_mypyc",
     ext_modules=mypycify(
         TARGETS,
         opt_level="3",
         strict_dunder_typing=False,
-    ) + [fastsim_ext],
+    ),
 )

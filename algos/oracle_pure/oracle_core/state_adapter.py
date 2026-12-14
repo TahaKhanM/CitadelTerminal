@@ -1,37 +1,10 @@
-"""gamelib.GameState -> sim_rs state-dict adapter (Phase 5 milestone A).
-
-Phase 4 left an explicit gap: `_gamelib_to_simdict` in the offense_only
-variant produced a state dict that was missing UID fidelity and used
-`getattr(u, 'health', 1.0)` rather than runtime config — so feeding it
-into `simulate_action_phase_py` would crash. This module closes that gap.
-
-Public API:
-    adapt_game_state(game_state, *, my_player=1, turn=0)
-        -> dict in the sim_rs schema (see py_state_to_dict for shape).
-    augment_snapshot_for_simcore(snapshot_path)
-        -> idempotent in-place mutation that adds SimCore-required keys.
-
-Usage in `algo_strategy.py`:
-    state_dict = adapt_game_state(game_state, my_player=1, turn=self.turn_count)
-    best = beam_search(state_dict, candidates, opp_actions_top_k=opps,
-                       config_path=self.snapshot_path, ...)
-
-Design notes:
-- All HP/cost/etc numerics are read from `game_state.config["unitInformation"]`
-  (the runtime config, authoritative). We never hardcode unit stats.
-- Synthesized UIDs are unique per turn, large enough to not collide with
-  any plausible engine UID for the structures we observe.
-- `target_edge` for opponent mobiles is best-effort: we don't have access
-  to the engine's actual destination (the spawn-edge classification only),
-  so we fall back to the standard mapping per spawn tile.
-"""
+"""Translate the starter library's local player indices to simulator player IDs."""
 from __future__ import annotations
 
 import json
 import os
 from pathlib import Path
 from typing import Any, Dict, List, Optional
-
 
 # Type-index mapping (matches sim_rs config.rs IDX_* constants and the
 # `_raw_unit_information` array order: 0=FF, 1=EF, 2=DF, 3=PI, 4=EI, 5=SI).
@@ -92,21 +65,7 @@ def adapt_game_state(
     my_player: int = 1,
     turn: Optional[int] = None,
 ) -> Dict[str, Any]:
-    """Build a sim_rs-schema state dict from a live gamelib.GameState.
-
-    Returns a dict shaped like ``offense.sim_eval.py_state_to_dict``:
-
-        {
-          "turn": int,
-          "p1": {"hp": float, "sp": float, "mp": float},
-          "p2": {"hp": float, "sp": float, "mp": float},
-          "structures": [<one entry per structure>],
-          "mobiles": [<one entry per mobile>],
-        }
-
-    The returned dict is independently mutable — beam_search will deepcopy
-    it as needed.
-    """
+    """Preserve creation order, pending removals and the two resource balances."""
     cfg = game_state.config
 
     # Resources
@@ -119,6 +78,10 @@ def adapt_game_state(
         p2_mp = float(game_state.get_resource(MP_IDX, 1))
     except Exception:  # noqa: BLE001
         p1_sp = p1_mp = p2_sp = p2_mp = 0.0
+
+    if my_player == 2:
+        p1_sp, p2_sp = p2_sp, p1_sp
+        p1_mp, p2_mp = p2_mp, p1_mp
 
     # HP (gamelib exposes my_health/enemy_health; player_index 0 = self)
     try:
@@ -190,7 +153,7 @@ def adapt_game_state(
                                 "hp": float(hp),
                                 "uid": uid_str,
                                 "player": int(sim_player),
-                                "turn_start_removal": None,
+                                "turn_start_removal": getattr(u, "turn_start_removal", None),
                             })
                         else:
                             # Default shield to 0 (will be picked up by Support
@@ -215,6 +178,8 @@ def adapt_game_state(
                         # Defensive: never crash the adapter on a single unit.
                         continue
 
+    structures.sort(key=lambda structure: int(structure["uid"]))
+    mobiles.sort(key=lambda mobile: int(mobile["uid"]))
     return {
         "turn": int(turn if turn is not None else getattr(game_state, "turn_number", 0)),
         "p1": {"hp": float(p1_hp), "sp": float(p1_sp), "mp": float(p1_mp)},

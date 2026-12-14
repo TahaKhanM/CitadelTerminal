@@ -73,10 +73,9 @@ const ARENA: i32 = 28;
 /// float. Engine applies this after every addToMetal/addToFood.
 #[inline]
 pub fn round01(x: f32) -> f32 {
-    // Java Math.round(float) rounds half-up. Rust's f32::round rounds
-    // half-away-from-zero — same result for non-halfway values. Deposits in
-    // SP/MP land on whole-tenths so halfway cases don't occur in practice.
-    ((x * 10.0_f32).round()) / 10.0_f32
+    // Java rounds ties toward positive infinity, including negative balances.
+    let scaled = x * 10.0;
+    (f64::from(scaled) + 0.5).floor() as f32 / 10.0
 }
 
 /// Euclidean distance between two integer tiles, computed in f32.

@@ -1,32 +1,9 @@
-"""SimCore Phase 1.B validator — per-frame, 23-column parity table.
+"""Validate replay HP deltas or compare all 23 frame fields with --full.
 
-Extends the Phase 1.A HP-delta gate to a full-state bit-exact gate. For
-every action-phase frame of every ranked replay, SimCore's generated
-frame is compared field-by-field against the engine's replay frame.
-
-Columns (23; see ATHENA_BUILD_PLAN and the orientation checkpoint):
-   stats: p1_hp, p2_hp, p1_sp, p2_sp, p1_mp, p2_mp          (6)
-   units: p{1,2}_structures, p{1,2}_mobiles,
-          p{1,2}_removal_pseudo, p{1,2}_upgrade_pseudo       (8)
-   events: attack, breach, damage, death, melee, move,
-           selfDestruct, shield, spawn                       (9)
-Plus 1 turn-level metric: frame_count.
-
-Per-column metric per (replay, turn, frame):
-  None       = exact match
-  (s, r)     = (sim_value, replay_value) — mismatch summary
-
-Aggregate (per replay, and overall):
-  max_err, mean_err, n_nonzero_frames
-
-Gate: all 23 columns report 0 non-zero frames across the entire ranked
-corpus.
-
-Back-compat: the __main__ entry still runs the Phase 1.A HP-delta summary
-(with the same output format) so existing regression-check scripts
-continue to work. Pass --full to get the 23-column Phase 1.B table.
+The full comparison checks six player stats, eight unit lists and nine event
+buckets. Frame counts and 19 columns must agree. Four order-sensitive columns
+allow differences on fewer than one percent of the frames.
 """
-
 from __future__ import annotations
 
 import json
@@ -747,18 +724,22 @@ def validate_replay_full(path: Path, config: SimConfig) -> Tuple[List[FrameDiff]
     }
 
 
-def validate_corpus_full(replays_dir: Path, config: SimConfig) -> dict:
-    paths = sorted(replays_dir.glob("*.replay"))
+CASCADE_COLS = {"p1_mobiles", "p2_mobiles", "event_damage", "event_selfDestruct"}
+
+
+def validate_corpus_full(replays_dir: Path, config: SimConfig, *, paths=None) -> dict:
+    if paths is None:
+        paths = sorted(replays_dir.glob("*.replay"))
     t0 = time.perf_counter()
     all_diffs: List[FrameDiff] = []
-    per_replay_frame_counts: Dict[str, int] = {}
     total_turns_all = 0
     total_frames_all = 0
     frame_count_mismatches_all = 0
     for p in paths:
         diffs, stats = validate_replay_full(p, config)
         all_diffs.extend(diffs)
-        per_replay_frame_counts[p.name] = stats["total_frames"]
+        if not stats["total_frames"]:
+            raise ValueError(f"{p} contains no comparable action frames")
         total_turns_all += stats["total_turns"]
         total_frames_all += stats["total_frames"]
         frame_count_mismatches_all += stats["frame_count_mismatches"]
@@ -799,6 +780,8 @@ def validate_corpus_full(replays_dir: Path, config: SimConfig) -> dict:
             }
             for c in ALL_COLS
         },
+        # A single frame can differ in several columns. Count its exposure once.
+        "cascade_frames": sum(not CASCADE_COLS.isdisjoint(d.mismatches) for d in all_diffs),
         "frame_count_nonzero_replays": sorted(frame_count_nonzero_replays),
         "frame_count_mismatches_total": frame_count_mismatches_all,
     }
@@ -806,7 +789,7 @@ def validate_corpus_full(replays_dir: Path, config: SimConfig) -> dict:
 
 # ---------------------------------------------------------------- CLI ------
 
-def _print_phase1a_report(report: dict) -> None:
+def _print_phase1a_report(report: dict) -> bool:
     print(json.dumps(report["timing"], indent=2))
     all_errs_max = []
     all_errs_mean = []
@@ -825,6 +808,9 @@ def _print_phase1a_report(report: dict) -> None:
         print(f"  mean hp err = {overall_mean:.2f} (gate: ≤0.4 HP = 1% of 40)")
         gate = "PASS" if (overall_max <= 2.0 and overall_mean <= 0.4) else "FAIL"
         print(f"  Phase 1 gate: {gate}")
+        return gate == "PASS"
+    print("No comparable replay turns")
+    return False
 
 
 def _fmt_example(ex: tuple) -> str:
@@ -837,8 +823,11 @@ def _fmt_example(ex: tuple) -> str:
     return f"{rid} T{turn}F{frame}  sim={sv!r} rep={rv!r}"
 
 
-def _print_phase1b_report(report: dict) -> None:
+def _print_phase1b_report(report: dict) -> bool:
     tm = report["timing"]
+    if not tm["total_frames"]:
+        print("No comparable action frames. Supply replay paths after --full.")
+        return False
     print("=" * 78)
     print(f"Phase 1.B — full-state parity | {tm['total_frames']} frames across "
           f"{tm['total_turns']} turns | wall={tm['wall_s']:.2f}s")
@@ -847,28 +836,8 @@ def _print_phase1b_report(report: dict) -> None:
     print()
     print(f"  {'column':<24} {'#frames_diff':>12} {'#replays':>9}  first_example")
     print(f"  {'-' * 24} {'-' * 12} {'-' * 9}  {'-' * 40}")
-    # C-tight-coherent gate composition (Phase 1.B.1-final):
-    #   STRICT_COLS  → strict max_err=0                 (gate: all zero)
-    #   CANONICAL    → 4 HashSet buckets; multiset-equal on canonical keys
-    #                  (validator already applies CANONICAL_KEYS in compare)
-    #   CASCADE_COLS → p{1,2}_mobiles + event_{damage,selfDestruct}.
-    #                  Residual frames here are attributable to JVM HashSet
-    #                  ordering of collidedWithThisTurn feeding attack +
-    #                  SD target enumeration. Mobile column uses a 1-ULP-
-    #                  float32 tolerance on HP+shield (uid-canonicalized).
-    #                  Gate: state-cascade frames < 1% of total corpus,
-    #                  100% attributable to one of the HashSet-driven
-    #                  systems (Collision / Shield / SelfDestruct /
-    #                  TargetAndAttack tiebreak).
-    STRICT_COLS = ("p1_hp", "p2_hp", "p1_sp", "p2_sp", "p1_mp", "p2_mp",
-                   "p1_structures", "p1_removal_pseudo", "p1_upgrade_pseudo",
-                   "p2_structures", "p2_removal_pseudo", "p2_upgrade_pseudo",
-                   "event_attack", "event_breach", "event_death", "event_melee",
-                   "event_move", "event_shield", "event_spawn")
-    CASCADE_COLS = ("p1_mobiles", "p2_mobiles",
-                    "event_damage", "event_selfDestruct")
     strict_fail = False
-    cascade_frames = 0
+    cascade_frames = report["cascade_frames"]
     total_frames = tm["total_frames"]
     for c in ALL_COLS:
         ci = report["columns"][c]
@@ -877,12 +846,8 @@ def _print_phase1b_report(report: dict) -> None:
         ex = _fmt_example(ci["first_example"])
         mark = ""
         if nz > 0:
-            if c in STRICT_COLS:
-                mark = "  STRICT-FAIL"
-                strict_fail = True
-            elif c in CASCADE_COLS:
+            if c in CASCADE_COLS:
                 mark = "  cascade"
-                cascade_frames += nz
             else:
                 mark = "  FAIL"
                 strict_fail = True
@@ -894,13 +859,12 @@ def _print_phase1b_report(report: dict) -> None:
               f"across {len(fcnr)} replays")
         strict_fail = True
     print()
-    # C-tight-coherent gate composition
     cascade_pct = 100.0 * cascade_frames / max(1, total_frames)
     cascade_gate_ok = cascade_pct < 1.0
     strict_gate_ok = not strict_fail
     print(f"STRICT gate (19 exact-zero columns): "
           f"{'PASS' if strict_gate_ok else 'FAIL'}")
-    print(f"CASCADE gate (<1% of corpus, all JVM-HashSet-attributable): "
+    print(f"CASCADE gate (<1% of frames, inspect cause separately): "
           f"{cascade_frames}/{total_frames} = {cascade_pct:.2f}%  "
           f"{'PASS' if cascade_gate_ok else 'FAIL'}")
     thr = tm["sims_per_s"]
@@ -908,8 +872,9 @@ def _print_phase1b_report(report: dict) -> None:
     print(f"Throughput gate (≥50 sims/s): {thr_gate} ({thr:.1f})")
     phase1b_ok = strict_gate_ok and cascade_gate_ok and thr >= 50
     print()
-    print(f"Phase 1.B.1-final C-tight-coherent gate: "
+    print(f"Replay validation: "
           f"{'PASS' if phase1b_ok else 'FAIL'}")
+    return phase1b_ok
 
 
 if __name__ == "__main__":
@@ -921,26 +886,9 @@ if __name__ == "__main__":
     flags = [a for a in sys.argv[1:] if a.startswith("--")]
 
     if "--full" in flags:
-        # Phase 1.B: 23-column frame-level gate.
-        if argv:
-            # Single replay or list of replays.
-            paths = [Path(a) for a in argv]
-            all_diffs: List[FrameDiff] = []
-            for p in paths:
-                diffs, _ = validate_replay_full(p, config)
-                all_diffs.extend(diffs)
-            # Mini summary
-            cols = {}
-            for d in all_diffs:
-                for c, (sv, rv) in d.mismatches.items():
-                    cols.setdefault(c, 0)
-                    cols[c] += 1
-            print(f"diffs={len(all_diffs)}  cols_touched={len(cols)}")
-            for c, n in sorted(cols.items(), key=lambda kv: -kv[1]):
-                print(f"  {c:<24} {n:>6}")
-        else:
-            report = validate_corpus_full(replays_dir, config)
-            _print_phase1b_report(report)
+        paths = [Path(arg) for arg in argv] or None
+        report = validate_corpus_full(replays_dir, config, paths=paths)
+        sys.exit(0 if _print_phase1b_report(report) else 1)
     elif "--one" in flags:
         p = Path(argv[0])
         rows = validate_replay(p, config)
@@ -950,7 +898,8 @@ if __name__ == "__main__":
                   f"p2dmg sim={r.sim_p2_hp_delta:5.1f} replay={r.replay_p2_hp_delta:5.1f} err={r.p2_hp_err:4.1f}")
         agg = _aggregate(rows)
         print(f"aggregate: {agg}")
+        sys.exit(0 if rows and agg["max_hp_err"] <= 2 and agg["mean_hp_err"] <= 0.4 else 1)
     else:
         # Default = Phase 1.A HP-delta summary (back-compat).
         report = validate_corpus(replays_dir, config)
-        _print_phase1a_report(report)
+        sys.exit(0 if _print_phase1a_report(report) else 1)

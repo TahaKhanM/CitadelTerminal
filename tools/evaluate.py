@@ -1,594 +1,227 @@
 #!/usr/bin/env python3
-"""
-Standardized algo evaluation tool for the Citadel Terminal competition.
+"""Evaluate one agent against a panel, playing each opponent on both sides."""
 
-Designed to be called by an autonomous agent to benchmark every new algo
-variant uniformly. For each opponent, alternates sides (half games as P1,
-half as P2) and reports Wilson 95% CI win rate, mean HP delta, mean turn
-count, crash rate, and mirror-balance flags. Produces both structured JSON
-and a human-readable markdown summary.
-
-Usage:
-    python3 tools/evaluate.py <algo_dir> [--opponents <csv>] [--n <n>] [--out <json_path>]
-
-Examples:
-    python3 tools/evaluate.py algos/athena
-    python3 tools/evaluate.py algos/athena --n 20
-    python3 tools/evaluate.py algos/athena --opponents algos/extra_opp1,algos/extra_opp2 --n 6
-    python3 tools/evaluate.py algos/athena --out /tmp/athena_eval.json
-
-Reuses `tools/bestof.py`'s parallel match-runner (`run_one_match`,
-`wilson_interval`, `resolve_algo`) — the match-execution code is NOT
-duplicated here. Opponents that don't exist are skipped with a warning;
-games that crash are logged and included in the crash count.
-
-Output artifacts:
-    1. JSON at --out (default: algos/<algo>/evaluate_report.json)
-    2. Human-readable markdown to stdout
-
-Uses stdlib only (argparse, json, os, sys, time, pathlib, statistics,
-concurrent.futures).
-"""
 import argparse
 import json
 import os
 import sys
 import time
-from concurrent.futures import ProcessPoolExecutor, as_completed
 from datetime import datetime, timezone
 from pathlib import Path
 from statistics import mean
 
+from match_runner import (
+    CONFIG_JSON,
+    ENGINE_JAR,
+    REPO_ROOT,
+    positive_int,
+    resolve_algo,
+    run_series,
+    summarize_results,
+)
 
-REPO_ROOT = Path(__file__).resolve().parent.parent
-TOOLS_DIR = REPO_ROOT / "tools"
-STARTER_KIT = REPO_ROOT / "C1GamesStarterKit-master"
-ENGINE_JAR = STARTER_KIT / "engine.jar"
-CONFIG_JSON = STARTER_KIT / "game-configs.json"
-
-# Reuse bestof.py's match-runner primitives. This is the deliberate single
-# source of truth for "how we run one Java match in a tempdir" — see
-# tools/bestof.py for the implementation details (symlinked config, isolated
-# worker_dir, replay parsing from the final JSONL line, timeout handling).
-sys.path.insert(0, str(TOOLS_DIR))
-try:
-    from bestof import run_one_match, wilson_interval, resolve_algo  # type: ignore
-except ImportError as e:
-    print(f"FATAL: could not import tools/bestof.py ({e}). evaluate.py relies "
-          f"on bestof.py's match-runner; do not delete it.", file=sys.stderr)
-    sys.exit(2)
-
-
-DEFAULT_OPPONENTS = [
-    "algos/v13_second_ring",
-    "algos/v14_support_caravan",
-    # v15_adaptive excluded: crashes silently (turns=0 in cycle-1 baseline), skews results.
-    "algos/opp_scout_rush",
-    "algos/opp_demo_line",
-    "algos/opp_turret_castle",
-]
-
-DEFAULT_N = 10
-DEFAULT_TIMEOUT_SEC = 180
-MIRROR_IMBALANCE_THRESHOLD = 0.2  # |WR_sideA - WR_sideB| above this flags imbalance
-
-
-# ───────────────────────────────── helpers ──────────────────────────────────
-def _resolve_opponent(name: str):
-    """Resolve an opponent path; return None if missing (with stderr warning)."""
-    try:
-        return resolve_algo(name)
-    except FileNotFoundError:
-        print(f"[evaluate] WARNING: opponent '{name}' not found, skipping.",
-              file=sys.stderr)
-        return None
-
-
-def _preflight():
-    """Fail loudly and clearly if the match infrastructure is unavailable."""
-    missing = []
-    if not ENGINE_JAR.exists():
-        missing.append(f"engine.jar at {ENGINE_JAR}")
-    if not CONFIG_JSON.exists():
-        missing.append(f"game-configs.json at {CONFIG_JSON}")
-    if not (TOOLS_DIR / "bestof.py").exists():
-        missing.append(f"tools/bestof.py at {TOOLS_DIR / 'bestof.py'}")
-    if missing:
-        print("FATAL: required match-running infrastructure missing:",
-              file=sys.stderr)
-        for m in missing:
-            print(f"  - {m}", file=sys.stderr)
-        sys.exit(2)
-
-
-def _parse_replay_metrics(replay_path: str, algo_was_p1: bool):
-    """
-    Extract end-of-game metrics plus per-turn compute times from a replay.
-
-    Returns dict with:
-      - turns: final turn count
-      - hp_delta: algo_hp - opponent_hp at game end (positive = algo ahead)
-      - algo_hp, opp_hp
-      - winner: 'algo' | 'opponent' | 'tie' | 'unknown'
-      - turn_times_ms: list of algo-side compute times (deploy-phase frames)
-
-    Uses the same frame semantics as tools/profile_turns.py:
-    `turnInfo[0] == 0` = deploy frame; `p{N}Stats = [hp, sp, mp, time_ms]`.
-    """
-    out = {
-        "turns": None,
-        "hp_delta": None,
-        "algo_hp": None,
-        "opp_hp": None,
-        "winner": "unknown",
-        "turn_times_ms": [],
-    }
-    try:
-        with open(replay_path) as f:
-            lines = [ln for ln in f.readlines() if ln.strip()]
-        if not lines:
-            return out
-
-        algo_key = "p1Stats" if algo_was_p1 else "p2Stats"
-        opp_key = "p2Stats" if algo_was_p1 else "p1Stats"
-
-        # Per-turn compute time from deploy-phase frames.
-        max_turn = 0
-        for line in lines:
-            try:
-                frame = json.loads(line)
-            except json.JSONDecodeError:
-                continue
-            ti = frame.get("turnInfo")
-            if not ti:
-                continue
-            if len(ti) >= 2 and isinstance(ti[1], (int, float)):
-                max_turn = max(max_turn, int(ti[1]))
-            # deploy frame (phase 0) — time_ms is authoritative for previous turn
-            if ti[0] == 0 and algo_key in frame and len(frame[algo_key]) > 3:
-                t_ms = frame[algo_key][3]
-                if isinstance(t_ms, (int, float)):
-                    out["turn_times_ms"].append(float(t_ms))
-
-        # Final frame for HP / winner.
-        try:
-            final = json.loads(lines[-1])
-            algo_hp = float(final[algo_key][0])
-            opp_hp = float(final[opp_key][0])
-            out["algo_hp"] = algo_hp
-            out["opp_hp"] = opp_hp
-            out["hp_delta"] = algo_hp - opp_hp
-            if algo_hp > opp_hp:
-                out["winner"] = "algo"
-            elif opp_hp > algo_hp:
-                out["winner"] = "opponent"
-            else:
-                out["winner"] = "tie"
-            ti = final.get("turnInfo")
-            if ti and len(ti) >= 2 and isinstance(ti[1], (int, float)):
-                out["turns"] = int(ti[1])
-            else:
-                out["turns"] = max_turn or None
-        except (json.JSONDecodeError, KeyError, IndexError, TypeError):
-            out["turns"] = max_turn or None
-
-    except OSError:
-        pass
-    return out
+DEFAULT_OPPONENTS = (
+    "C1GamesStarterKit-master/python-algo",
+    "algos/baselines/heuristic_v1",
+    "algos/baselines/heuristic_v2",
+    "algos/baselines/v13_second_ring",
+)
 
 
 def _percentile(values, p):
-    """p50/p95/p99 without numpy. Returns None for empty input."""
+    """Linearly interpolate between sorted samples at rank (n - 1) p / 100."""
     if not values:
         return None
-    vs = sorted(values)
-    if len(vs) == 1:
-        return vs[0]
-    # linear interpolation between ranks (same as statistics.quantiles n=100)
-    k = (len(vs) - 1) * (p / 100.0)
-    f = int(k)
-    c = min(f + 1, len(vs) - 1)
-    if f == c:
-        return vs[f]
-    return vs[f] + (vs[c] - vs[f]) * (k - f)
+    ordered = sorted(values)
+    rank = (len(ordered) - 1) * p / 100
+    lo = int(rank)
+    hi = min(lo + 1, len(ordered) - 1)
+    return round(ordered[lo] + (rank - lo) * (ordered[hi] - ordered[lo]), 2)
 
 
-# ─────────────────────────────── evaluation ─────────────────────────────────
-def evaluate_matchup(algo_path: Path, opp_path: Path, n: int, out_dir: Path,
-                     workers: int, timeout_sec: int):
-    """
-    Run 2n matches (n with algo as P1, n with algo as P2) against a single
-    opponent and compute aggregated metrics. Returns a dict matching the
-    per-opponent schema.
-    """
-    tasks = []
-    # First n: algo as P1 (algo_was_p1 = True)
-    for i in range(n):
-        tasks.append((str(algo_path), str(opp_path), str(out_dir),
-                      i + 1, timeout_sec))
-    # Next n: algo as P2 (algo_was_p1 = False)
-    for i in range(n):
-        tasks.append((str(opp_path), str(algo_path), str(out_dir),
-                      n + i + 1, timeout_sec))
+def _rate(wins, games):
+    return round(wins / games, 4) if games else None
 
-    total = 2 * n
-    wins = 0
-    losses = 0
-    ties = 0
-    crashes = 0
-    hp_deltas = []
-    turn_counts = []
-    all_turn_times = []
 
-    wins_side_a = 0  # algo as P1
-    wins_side_b = 0  # algo as P2
-    games_side_a = 0
-    games_side_b = 0
+def evaluate_matchup(
+    algo_path: Path, opp_path: Path, n: int, out_dir: Path, workers: int, timeout_sec: int
+):
+    results = run_series(algo_path, opp_path, out_dir, n, workers, timeout_sec)
+    summary = summarize_results(results, n)
+    times, turns, deltas = [], [], []
+    side_games = {"p1": 0, "p2": 0}
+    side_wins = {"p1": 0, "p2": 0}
+    for game in results:
+        side, other = ("p1", "p2") if game["game_id"] <= n else ("p2", "p1")
+        game["algo_side"] = side.upper()
+        if "error" in game:
+            continue
+        winner = game["winner"]
+        game["result"] = "tie" if winner == "tie" else "win" if winner == side else "loss"
+        side_games[side] += 1
+        side_wins[side] += int(winner == side)
+        game["hp_delta"] = game[side + "_hp"] - game[other + "_hp"]
+        deltas.append(game["hp_delta"])
+        if game.get("turns") is not None:
+            turns.append(game["turns"])
+        times.extend(game.get("turn_times_ms", {}).get(side, {}).values())
 
-    game_details = []
-
-    with ProcessPoolExecutor(max_workers=workers) as pool:
-        fut_to_gid = {pool.submit(run_one_match, t): t[3] for t in tasks}
-        for fut in as_completed(fut_to_gid):
-            gid = fut_to_gid[fut]
-            try:
-                r = fut.result()
-            except Exception as e:
-                r = {"game_id": gid, "error": f"worker exception: {e}"}
-
-            algo_was_p1 = (gid <= n)
-            if "error" in r:
-                crashes += 1
-                game_details.append({
-                    "game_id": gid,
-                    "algo_side": "P1" if algo_was_p1 else "P2",
-                    "error": r["error"],
-                })
-                continue
-
-            if algo_was_p1:
-                games_side_a += 1
-            else:
-                games_side_b += 1
-
-            # Winner translation: in bestof.py r['winner'] is 'p1'/'p2'/'tie'
-            # relative to the match's P1; we translate to algo perspective.
-            if r["winner"] == "tie":
-                ties += 1
-                result = "tie"
-            elif (r["winner"] == "p1" and algo_was_p1) or \
-                 (r["winner"] == "p2" and not algo_was_p1):
-                wins += 1
-                result = "win"
-                if algo_was_p1:
-                    wins_side_a += 1
-                else:
-                    wins_side_b += 1
-            else:
-                losses += 1
-                result = "loss"
-
-            # Re-parse replay for richer metrics (hp delta, turn count,
-            # per-turn compute time). bestof.py already gave us p1_hp/p2_hp
-            # but we still need turn count and turn-time histogram.
-            replay_path = r.get("replay")
-            metrics = _parse_replay_metrics(replay_path, algo_was_p1) if replay_path else {}
-            if metrics.get("hp_delta") is not None:
-                hp_deltas.append(metrics["hp_delta"])
-            elif "p1_hp" in r and "p2_hp" in r:
-                # Fallback to bestof.py's parse
-                delta = (r["p1_hp"] - r["p2_hp"]) if algo_was_p1 else (r["p2_hp"] - r["p1_hp"])
-                hp_deltas.append(delta)
-            if metrics.get("turns") is not None:
-                turn_counts.append(metrics["turns"])
-            if metrics.get("turn_times_ms"):
-                all_turn_times.extend(metrics["turn_times_ms"])
-
-            game_details.append({
-                "game_id": gid,
-                "algo_side": "P1" if algo_was_p1 else "P2",
-                "result": result,
-                "hp_delta": metrics.get("hp_delta"),
-                "turns": metrics.get("turns"),
-            })
-
-    completed = wins + losses + ties
-    win_rate = wins / completed if completed else 0.0
-    ci_lo, ci_hi = wilson_interval(wins, completed)
-
-    # Mirror-balance: compare win rate when algo was P1 vs. P2.
-    wr_a = (wins_side_a / games_side_a) if games_side_a else 0.0
-    wr_b = (wins_side_b / games_side_b) if games_side_b else 0.0
-    mirror_imbalance = abs(wr_a - wr_b) > MIRROR_IMBALANCE_THRESHOLD
-
+    p1, p2 = (_rate(side_wins[s], side_games[s]) for s in ("p1", "p2"))
+    interval = [round(summary[k], 4) for k in ("ci_low", "ci_high")]
     return {
         "name": opp_path.name,
         "path": str(opp_path),
-        "games": completed,
-        "attempted": total,
-        "wins": wins,
-        "losses": losses,
-        "ties": ties,
-        "win_rate": round(win_rate, 4),
-        "wilson_ci": [round(ci_lo, 4), round(ci_hi, 4)],
-        "mean_hp_delta": round(mean(hp_deltas), 2) if hp_deltas else None,
-        "mean_turns": round(mean(turn_counts), 2) if turn_counts else None,
-        "crashes": crashes,
-        "mirror_balance_flag": bool(mirror_imbalance),
-        "wr_algo_as_p1": round(wr_a, 4),
-        "wr_algo_as_p2": round(wr_b, 4),
-        "turn_times_ms": all_turn_times,  # consumed by caller, stripped from final JSON
-        "games_detail": game_details,
+        "games": summary["completed"],
+        "attempted": summary["total"],
+        "wins": summary["a_wins"],
+        "losses": summary["b_wins"],
+        "ties": summary["ties"],
+        "win_rate": _rate(summary["a_wins"], summary["completed"]),
+        "wilson_ci": interval if summary["completed"] else None,
+        "mean_hp_delta": round(mean(deltas), 2) if deltas else None,
+        "mean_turns": round(mean(turns), 2) if turns else None,
+        "crashes": summary["errors"],
+        "complete": summary["complete"],
+        "wr_algo_as_p1": p1,
+        "wr_algo_as_p2": p2,
+        "mirror_balance_flag": abs(p1 - p2) > 0.2 if p1 is not None and p2 is not None else None,
+        "turn_times_ms": times,
+        "games_detail": results,
     }
 
 
-# ───────────────────────────── markdown report ──────────────────────────────
-def render_markdown(report: dict) -> str:
-    algo = report["algo"]
-    ts = report["timestamp"]
-    n = report["n_per_opponent"]
+def render_markdown(report):
     overall = report["overall"]
-    opps = report["opponents"]
-    compute = report["compute"]
-
-    total_games = overall["total_games"]
-    total_wins = sum(o["wins"] for o in opps)
-    total_crashes = sum(o["crashes"] for o in opps)
-
-    lines = []
-    lines.append(f"# Evaluate report — `{algo}`")
-    lines.append("")
-    lines.append(f"_timestamp_: {ts}  •  _N per opponent_: {n} (×2 sides = {2*n} games each)")
-    lines.append("")
-
-    if total_games == 0:
-        lines.append("**No games were run** (all opponents missing or skipped).")
-        return "\n".join(lines)
-
-    overall_wr_pct = 100 * overall["overall_wr"]
-    crash_txt = "no crashes" if not overall["any_crashes"] else f"{total_crashes} crash(es)"
-    lines.append(f"**Overall**: {total_wins}/{total_games} wins "
-                 f"({overall_wr_pct:.1f}%), {crash_txt}, "
-                 f"{len(opps)} opponent(s) evaluated.")
-    lines.append("")
-
-    # Per-opponent table
-    lines.append("| opponent | games | W-L-T | WR | Wilson 95% CI | mean ΔHP | mean turns | crashes | flag |")
-    lines.append("|---|---:|---:|---:|---|---:|---:|---:|---|")
-    for o in opps:
-        wr_str = f"{100 * o['win_rate']:.1f}%"
-        ci_lo, ci_hi = o["wilson_ci"]
-        ci_str = f"[{ci_lo:.2f}, {ci_hi:.2f}]"
-        dhp = f"{o['mean_hp_delta']:+.1f}" if o["mean_hp_delta"] is not None else "—"
-        turns = f"{o['mean_turns']:.1f}" if o["mean_turns"] is not None else "—"
-        wlt = f"{o['wins']}-{o['losses']}-{o['ties']}"
-        flags = []
-        if o["mirror_balance_flag"]:
-            flags.append("MIRROR")
-        if o["crashes"] > 0:
-            flags.append("CRASH")
-        if o["ties"] > 0 and o["wins"] == 0 and o["losses"] == 0:
-            flags.append("ALL-TIE")
-        flag_str = ",".join(flags) if flags else "—"
-        lines.append(f"| `{o['name']}` | {o['games']} | {wlt} | {wr_str} | "
-                     f"{ci_str} | {dhp} | {turns} | {o['crashes']} | {flag_str} |")
-    lines.append("")
-
-    # Compute-time summary
-    p50, p95, p99 = compute["p50_turn_ms"], compute["p95_turn_ms"], compute["p99_turn_ms"]
-    if p50 is None:
-        lines.append("_Per-turn compute time_: **unavailable** (no turn-time data parsed).")
+    lines = [f"# Evaluation of `{report['algo']}`", ""]
+    if not overall["complete"]:
+        lines.append(
+            "**Incomplete evaluation.** Review failed and missing matches before comparing agents."
+        )
+    if overall["total_games"]:
+        lines.append(
+            f"{overall['total_games']} completed games, {overall['overall_wr']:.1%} wins including ties in the denominator."
+        )
     else:
-        lines.append(f"_Per-turn compute time_ (ms, across all games): "
-                     f"p50={p50:.0f}, p95={p95:.0f}, p99={p99:.0f}.")
-    lines.append("")
-
-    # Warnings
-    warnings = []
-    for o in opps:
-        if o["crashes"] > 0:
-            warnings.append(f"- `{o['name']}`: {o['crashes']}/{o['games']} games crashed")
-        if o["mirror_balance_flag"]:
-            warnings.append(f"- `{o['name']}`: mirror imbalance — "
-                            f"WR as P1 {100*o['wr_algo_as_p1']:.0f}% vs "
-                            f"WR as P2 {100*o['wr_algo_as_p2']:.0f}% "
-                            f"(|Δ| > {int(MIRROR_IMBALANCE_THRESHOLD*100)} pp)")
-    if "skipped" in report and report["skipped"]:
-        for s in report["skipped"]:
-            warnings.append(f"- skipped: `{s}` (not found)")
-    if warnings:
-        lines.append("## Warnings")
-        lines.extend(warnings)
-        lines.append("")
-
+        lines.append("No games completed. Win rate unavailable.")
+    lines.extend(
+        [
+            "",
+            "| Opponent | Played / planned | W–L–T | Win rate | Nominal Wilson 95% | Mean ΔHP | Mean turns | Errors |",
+            "|---|---:|---:|---:|---:|---:|---:|---:|",
+        ]
+    )
+    for row in report["opponents"]:
+        rate = f"{row['win_rate']:.1%}" if row["games"] else "—"
+        interval = " – ".join(f"{v:.1%}" for v in row["wilson_ci"]) if row["games"] else "—"
+        hp = f"{row['mean_hp_delta']:+.1f}" if row["games"] else "—"
+        turns = row["mean_turns"] if row["mean_turns"] is not None else "—"
+        lines.append(
+            f"| `{row['name']}` | {row['games']} / {row['attempted']} | "
+            f"{row['wins']}–{row['losses']}–{row['ties']} | {rate} | "
+            f"{interval} | {hp} | {turns} | {row['crashes']} |"
+        )
+    lines.extend(["", "Fixed opponents and repeated seeds can produce dependent outcomes."])
+    if report["skipped"]:
+        lines.append("Missing opponents include " + ", ".join(report["skipped"]) + ".")
+    for row in report["opponents"]:
+        if row["mirror_balance_flag"]:
+            lines.append(
+                f"Side imbalance against `{row['name']}` "
+                f"({row['wr_algo_as_p1']:.1%} as P1 and {row['wr_algo_as_p2']:.1%} as P2)."
+            )
+    times = report["compute"]
+    if times["p50_turn_ms"] is not None:
+        lines.append(
+            f"Turn times were {times['p50_turn_ms']} ms at p50, {times['p95_turn_ms']} ms "
+            f"at p95 and {times['p99_turn_ms']} ms at p99."
+        )
     return "\n".join(lines)
 
 
-# ─────────────────────────────────── main ───────────────────────────────────
 def main(argv=None):
-    ap = argparse.ArgumentParser(
-        prog="evaluate.py",
-        description="Standardized benchmark for a Citadel Terminal algo "
-                    "against a fixed panel of opponents. Alternates sides, "
-                    "reports Wilson CI win rates, and emits JSON + markdown.",
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("algo")
+    parser.add_argument(
+        "--opponents", default="", help="Additional comma-separated opponent directories"
     )
-    ap.add_argument("algo", help="Path to the algo directory (e.g. algos/athena)")
-    ap.add_argument("--opponents", default="",
-                    help="Comma-separated list of opponent dirs. Appended to "
-                         "the default panel unless --replace-opponents is set.")
-    ap.add_argument("--replace-opponents", action="store_true",
-                    help="Use only the opponents in --opponents, skip defaults.")
-    ap.add_argument("--n", type=int, default=DEFAULT_N,
-                    help=f"Games per side per opponent (total per matchup = 2N). "
-                         f"Default {DEFAULT_N}.")
-    ap.add_argument("--out", default=None,
-                    help="JSON output path. Default: "
-                         "<algo_dir>/evaluate_report.json")
-    ap.add_argument("--workers", default="auto",
-                    help="Parallel match workers. 'auto' = min(cpu_count, total_games). "
-                         "Pass an int to override, or 1 for serial.")
-    ap.add_argument("--timeout", type=int, default=DEFAULT_TIMEOUT_SEC,
-                    help=f"Per-match timeout in seconds (default {DEFAULT_TIMEOUT_SEC}).")
-    args = ap.parse_args(argv)
-
-    _preflight()
-
-    # Resolve algo
+    parser.add_argument(
+        "--replace-opponents", action="store_true", help="Use only explicitly named opponents"
+    )
+    parser.add_argument("--n", type=positive_int, default=10, help="Games per side per opponent")
+    parser.add_argument(
+        "--out", type=Path, help="JSON path, defaults to the run's replay directory"
+    )
+    parser.add_argument("--workers", default="auto")
+    parser.add_argument("--timeout", type=positive_int, default=480, help="Seconds per match")
+    args = parser.parse_args(argv)
+    if not ENGINE_JAR.is_file() or not CONFIG_JSON.is_file():
+        parser.error(f"Local evaluation requires {ENGINE_JAR} and {CONFIG_JSON}")
     try:
-        algo_path = resolve_algo(args.algo)
-    except FileNotFoundError as e:
-        print(f"FATAL: {e}", file=sys.stderr)
-        return 2
+        algo = resolve_algo(args.algo)
+        workers = (
+            min(os.cpu_count() or 1, 2 * args.n)
+            if args.workers == "auto"
+            else positive_int(args.workers)
+        )
+    except (ValueError, FileNotFoundError, argparse.ArgumentTypeError) as exc:
+        parser.error(str(exc))
 
-    # Build opponent list
-    opp_names = []
-    if not args.replace_opponents:
-        opp_names.extend(DEFAULT_OPPONENTS)
-    if args.opponents.strip():
-        opp_names.extend([o.strip() for o in args.opponents.split(",") if o.strip()])
-
-    # Deduplicate by resolved path (preserve order)
-    seen = set()
-    resolved_opps = []
+    opponents = {}
     skipped = []
-    for name in opp_names:
-        p = _resolve_opponent(name)
-        if p is None:
+    explicit = [name.strip() for name in args.opponents.split(",") if name.strip()]
+    defaults = [] if args.replace_opponents else list(DEFAULT_OPPONENTS)
+    for name in defaults + explicit:
+        try:
+            path = resolve_algo(name)
+        except FileNotFoundError:
             skipped.append(name)
             continue
-        # Don't pit the algo against itself from the default panel — mirror
-        # balance is already measured via side-alternation. But allow it if
-        # the user explicitly requests self-match.
-        if p == algo_path and name in DEFAULT_OPPONENTS:
+        if path == algo and name not in explicit:
             continue
-        if str(p) in seen:
-            continue
-        seen.add(str(p))
-        resolved_opps.append((name, p))
+        if path.name in opponents and opponents[path.name] != path:
+            parser.error(f"Opponent directory names must be unique: {path.name}")
+        opponents[path.name] = path
+    if not opponents:
+        parser.error("No valid opponents selected")
 
-    if not resolved_opps:
-        print("FATAL: no valid opponents to evaluate against.", file=sys.stderr)
-        if skipped:
-            print(f"  (skipped: {', '.join(skipped)})", file=sys.stderr)
-        return 2
-
-    # Decide worker count based on total games across all opponents.
-    total_games = 2 * args.n * len(resolved_opps)
-    if args.workers == "auto":
-        workers = min(os.cpu_count() or 4, total_games)
-    else:
-        try:
-            workers = max(1, int(args.workers))
-        except ValueError:
-            print(f"FATAL: --workers must be 'auto' or an integer, got {args.workers!r}",
-                  file=sys.stderr)
-            return 2
-
-    # Output paths
-    ts_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    ts_compact = time.strftime("%Y%m%d_%H%M%S")
-    default_out = algo_path / "evaluate_report.json"
-    out_json = Path(args.out).resolve() if args.out else default_out
-    out_json.parent.mkdir(parents=True, exist_ok=True)
-
-    # Replays go under replays/evaluate_<algo>_<ts>/
-    replays_dir = REPO_ROOT / "replays" / f"evaluate_{algo_path.name}_{ts_compact}"
-    replays_dir.mkdir(parents=True, exist_ok=True)
-
-    # Pretty header to stderr so stdout stays clean for the markdown report.
-    print(f"[evaluate] algo         = {algo_path}", file=sys.stderr)
-    print(f"[evaluate] opponents    = {[n for n,_ in resolved_opps]}", file=sys.stderr)
-    print(f"[evaluate] n/side       = {args.n}  (total/matchup = {2*args.n})", file=sys.stderr)
-    print(f"[evaluate] total games  = {total_games}", file=sys.stderr)
-    print(f"[evaluate] workers      = {workers}", file=sys.stderr)
-    print(f"[evaluate] replays dir  = {replays_dir}", file=sys.stderr)
-    print(f"[evaluate] json out     = {out_json}", file=sys.stderr)
-    print("", file=sys.stderr)
-
-    # Run evaluation per opponent
-    wall_start = time.time()
-    opponent_reports = []
-    all_turn_times = []
-    for opp_name, opp_path in resolved_opps:
-        matchup_dir = replays_dir / f"vs_{opp_path.name}"
-        matchup_dir.mkdir(parents=True, exist_ok=True)
-        print(f"[evaluate] >>> {algo_path.name} vs {opp_path.name} "
-              f"({2*args.n} games) ...", file=sys.stderr)
-        rep = evaluate_matchup(algo_path, opp_path, args.n, matchup_dir,
-                               workers=workers, timeout_sec=args.timeout)
-        # Pop the turn-times list before saving — it's aggregated globally.
-        tt = rep.pop("turn_times_ms", [])
-        all_turn_times.extend(tt)
-        # game_details is kept in the detailed JSON but excluded from the
-        # top-level per-opponent section to keep the schema clean.
-        details = rep.pop("games_detail", [])
-        rep_with_details = dict(rep)
-        rep_with_details["_games_detail"] = details
-        opponent_reports.append(rep_with_details)
-        wr_pct = 100 * rep["win_rate"]
-        print(f"[evaluate]     W:{rep['wins']}/{rep['games']} "
-              f"({wr_pct:.1f}%) "
-              f"CI=[{rep['wilson_ci'][0]:.2f},{rep['wilson_ci'][1]:.2f}] "
-              f"ΔHP={rep['mean_hp_delta']} crashes={rep['crashes']}",
-              file=sys.stderr)
-
-    wall_elapsed = time.time() - wall_start
-
-    # Aggregate
-    total_games_run = sum(o["games"] for o in opponent_reports)
-    total_wins = sum(o["wins"] for o in opponent_reports)
-    any_crashes = any(o["crashes"] > 0 for o in opponent_reports)
-    overall_wr = total_wins / total_games_run if total_games_run else 0.0
-
-    # Compute-time percentiles across all games from all opponents.
-    if all_turn_times:
-        p50 = round(_percentile(all_turn_times, 50), 2)
-        p95 = round(_percentile(all_turn_times, 95), 2)
-        p99 = round(_percentile(all_turn_times, 99), 2)
-    else:
-        p50 = p95 = p99 = None
-
+    started = time.monotonic()
+    directory = REPO_ROOT / "replays" / f"evaluate_{algo.name}_{time.time_ns()}"
+    directory.mkdir(parents=True)
+    output = args.out or directory / "summary.json"
+    output.parent.mkdir(parents=True, exist_ok=True)
+    rows, times, details = [], [], {}
+    for name, path in opponents.items():
+        print(f"Evaluating {algo.name} against {name}", file=sys.stderr)
+        row = evaluate_matchup(algo, path, args.n, directory / f"vs_{name}", workers, args.timeout)
+        times.extend(row.pop("turn_times_ms"))
+        details[name] = row.pop("games_detail")
+        rows.append(row)
+    completed = sum(row["games"] for row in rows)
+    failed = any(not row["complete"] for row in rows)
+    complete = not skipped and not failed and completed > 0
     report = {
-        "algo": f"algos/{algo_path.name}" if str(algo_path).startswith(str(REPO_ROOT / "algos"))
-                 else str(algo_path),
-        "algo_path": str(algo_path),
-        "timestamp": ts_iso,
+        "algo": str(algo.relative_to(REPO_ROOT)) if algo.is_relative_to(REPO_ROOT) else str(algo),
+        "algo_path": str(algo),
+        "timestamp": datetime.now(timezone.utc).isoformat(),
         "n_per_opponent": args.n,
-        "wall_seconds": round(wall_elapsed, 2),
+        "wall_seconds": round(time.monotonic() - started, 2),
         "workers": workers,
-        "opponents": [
-            # Strip internal `_games_detail` from the clean list to match the
-            # documented schema; keep it under `games_detail` below.
-            {k: v for k, v in o.items() if k != "_games_detail"}
-            for o in opponent_reports
-        ],
-        "games_detail": {
-            o["name"]: o["_games_detail"] for o in opponent_reports
-        },
+        "opponents": rows,
+        "games_detail": details,
         "overall": {
-            "total_games": total_games_run,
-            "overall_wr": round(overall_wr, 4),
-            "any_crashes": bool(any_crashes),
+            "total_games": completed,
+            "overall_wr": _rate(sum(row["wins"] for row in rows), completed),
+            "any_crashes": failed,
+            "complete": complete,
         },
-        "compute": {
-            "p50_turn_ms": p50,
-            "p95_turn_ms": p95,
-            "p99_turn_ms": p99,
-        },
+        "compute": {f"p{p}_turn_ms": _percentile(times, p) for p in (50, 95, 99)},
         "skipped": skipped,
-        "replays_dir": str(replays_dir),
+        "replays_dir": str(directory),
     }
-
-    # Write JSON artifact
-    with open(out_json, "w") as f:
-        json.dump(report, f, indent=2)
-    print(f"[evaluate] JSON written: {out_json}", file=sys.stderr)
-
-    # Emit markdown to stdout
-    md = render_markdown(report)
-    print(md)
-
-    return 1 if any_crashes or total_games_run == 0 else 0
+    output.write_text(json.dumps(report, indent=2, allow_nan=False) + "\n")
+    print(f"Saved {output}", file=sys.stderr)
+    print(render_markdown(report))
+    return int(not complete)
 
 
 if __name__ == "__main__":

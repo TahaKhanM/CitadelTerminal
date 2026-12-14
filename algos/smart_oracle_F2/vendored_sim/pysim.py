@@ -70,24 +70,6 @@ from .state import (
     Structure,
 )
 
-# Optional C-extension hot path for system_attack. If the _fastsim
-# module is importable (built via setup_mypyc.py), simulate_action_phase
-# dispatches to its system_attack_c instead of the mypyc-compiled
-# system_attack below. Behavior is identical (verified by test_mode_
-# parity across 47 ranked replays). This is the final step that pushed
-# Python-mode FAST throughput past the 1.5k sims/s floor on the
-# mid_game_108_struct_5_mob fixture.
-try:
-    from ._fastsim import system_attack_c as _system_attack_c  # type: ignore[import-not-found, attr-defined]
-    from ._fastsim import system_move_c as _system_move_c  # type: ignore[import-not-found, attr-defined]
-    from ._fastsim import clear_destroyed_c as _clear_destroyed_c  # type: ignore[import-not-found, attr-defined]
-except ImportError:
-    _system_attack_c = None  # type: ignore[assignment]
-    _system_move_c = None  # type: ignore[assignment]
-    _clear_destroyed_c = None  # type: ignore[assignment]
-
-# ----------------------------------------------------------------- helpers
-
 _MOVE_THRESHOLD = 0.9999  # engine's accumulator threshold
 
 # Float32 scaffolding (Cluster I). See config.py FP32 note. Pre-computed
@@ -117,13 +99,9 @@ def _round01(x) -> np.float32:
     np.float32 cast on the input is defensive — the multiply would
     upcast to float64 if one operand were a Python float."""
     x32 = FP32(x)
-    # Python's round() returns int for integer-valued floats; int / float32
-    # → float32 (numpy preserves the float32 dtype on mixed scalar ops).
-    # Engine uses Math.round(float)→long; semantics match for non-halfway
-    # values. (Half-way: Java rounds half-up; Python rounds half-to-even.
-    # SP/MP deductions are whole numbers × 10 ∈ integers, so no halfway
-    # inputs land on the rounding boundary in practice.)
-    return FP32(round(float(x32 * _F32_TEN))) / _F32_TEN
+    # Java Math.round breaks ties toward positive infinity. Convert to
+    # a Python float only after scaling at the engine's float32 precision.
+    return FP32(math.floor(float(x32 * _F32_TEN) + 0.5)) / _F32_TEN
 
 
 def _is_structure(type_idx: int) -> bool:
@@ -259,13 +237,6 @@ def apply_deploy_actions(state: SimState, config: SimConfig,
                 # deducts. In our config.py, upg_spec.cost_sp holds exactly
                 # that value.
                 #
-                # KNOWN CONFIG-SNAPSHOT DRIFT (triage queue, not a Cluster B
-                # fix): our citadel_config_snapshot.json has
-                # _raw_unit_information.EF.upgrade.cost1 = 2.0, but the live
-                # ranked engine's upgrade block has NO cost1 for EF, making
-                # metalCost inherit the base's 4.0 per Config.java:184-190's
-                # copy-then-patch behavior. Until the snapshot / config
-                # loader is fixed, EF upgrades under-deduct 2 SP vs engine.
                 placer.sp = _round01(placer.sp - upg_spec.cost_sp)
                 s.upgraded = True
                 s.hp = min(upg_spec.hp, s.hp + (upg_spec.hp - base_spec.hp))
@@ -974,22 +945,17 @@ def system_attack(state: SimState, config: SimConfig, events: List[dict]) -> Non
     # cache 3-4 times instead of computing range-checks every frame.
     turret_base_spec, turret_upg_spec = config._struct_specs[IDX_TURRET]
 
-    # Collect live turrets per owning player AND build per-enemy
-    # structure lists (used by mobile attackers & turret→struct targeting).
-    turrets_p1: list = []
-    turrets_p2: list = []
-    structs_p1: list = []
-    structs_p2: list = []
-    # These two lists iterate the same `structures.values()` — one shared
-    # pass saves a second full traversal.
+    # Targets can be partitioned by side, but the replay emits attacks
+    # in creation order across both sides. Grouping turrets by player
+    # reverses events whenever an older P2 turret fires alongside P1.
+    turrets = []
+    structs_p1 = []
+    structs_p2 = []
     for s in state.structures.values():
         if s.hp <= 0:
             continue
         if s.type_idx == IDX_TURRET:
-            if s.player == 1:
-                turrets_p1.append(s)
-            else:
-                turrets_p2.append(s)
+            turrets.append(s)
         if s.player == 1:
             structs_p1.append(s)
         else:
@@ -1016,80 +982,77 @@ def system_attack(state: SimState, config: SimConfig, events: List[dict]) -> Non
         struct_cache = {"_gen": cache_gen}
         state._attack_struct_cache = struct_cache
 
-    # Turret fires — each iterates ONLY enemy mobiles / structures.
-    for turret_list, enemy_mobiles, enemy_structs in (
-        (turrets_p1, mobiles_p2, structs_p2),
-        (turrets_p2, mobiles_p1, structs_p1),
-    ):
-        for s in turret_list:
-            spec = turret_upg_spec if s.upgraded else turret_base_spec
-            dmg_walker = spec.attack_damage_walker
-            dmg_tower = spec.attack_damage_tower
-            if dmg_walker <= 0 and dmg_tower <= 0:
-                continue
-            att_xy = s.xy
-            att_player = s.player
-            att_uid = s.uid
-            r = spec.attack_range
-            r_sq = r * r + 1e-9
-            ax = att_xy[0]
-            ay = att_xy[1]
-            # Walker candidates — HIGH priority.
-            walker_candidates = []
-            if dmg_walker > 0:
-                for other in enemy_mobiles:
-                    if other.hp <= 0:
-                        continue
-                    dx = other.xy[0] - ax
-                    dy = other.xy[1] - ay
+    for s in turrets:
+        enemy_mobiles = mobiles_p2 if s.player == 1 else mobiles_p1
+        enemy_structs = structs_p2 if s.player == 1 else structs_p1
+        spec = turret_upg_spec if s.upgraded else turret_base_spec
+        dmg_walker = spec.attack_damage_walker
+        dmg_tower = spec.attack_damage_tower
+        if dmg_walker <= 0 and dmg_tower <= 0:
+            continue
+        att_xy = s.xy
+        att_player = s.player
+        att_uid = s.uid
+        r = spec.attack_range
+        r_sq = r * r + 1e-9
+        ax = att_xy[0]
+        ay = att_xy[1]
+        # Walker candidates — HIGH priority.
+        walker_candidates = []
+        if dmg_walker > 0:
+            for other in enemy_mobiles:
+                if other.hp <= 0:
+                    continue
+                dx = other.xy[0] - ax
+                dy = other.xy[1] - ay
+                if dx * dx + dy * dy > r_sq:
+                    continue
+                walker_candidates.append(other)
+        target = None
+        is_walker = False
+        if walker_candidates:
+            target = _pick_target_walker(att_xy, att_player, walker_candidates)
+            is_walker = True
+        if target is None and dmg_tower > 0:
+            # Enemy-struct candidates for this turret. Structures
+            # don't move; the in-range list only changes when a
+            # structure is added/removed (tracked by
+            # state._structure_gen). We cache it keyed by the
+            # turret object's id (not uid to avoid a str→int cast).
+            turret_key = id(s)
+            in_range_structs = struct_cache.get(turret_key)
+            if in_range_structs is None:
+                in_range_structs = []
+                for es in enemy_structs:
+                    dx = es.xy[0] - ax
+                    dy = es.xy[1] - ay
                     if dx * dx + dy * dy > r_sq:
                         continue
-                    walker_candidates.append(other)
-            target = None
+                    in_range_structs.append(es)
+                struct_cache[turret_key] = in_range_structs
+            struct_candidates = []
+            for es in in_range_structs:
+                if es.hp > 0:
+                    struct_candidates.append(es)
+            target = _pick_target_tower(att_xy, att_player, struct_candidates)
             is_walker = False
-            if walker_candidates:
-                target = _pick_target_walker(att_xy, att_player, walker_candidates)
-                is_walker = True
-            if target is None and dmg_tower > 0:
-                # Enemy-struct candidates for this turret. Structures
-                # don't move; the in-range list only changes when a
-                # structure is added/removed (tracked by
-                # state._structure_gen). We cache it keyed by the
-                # turret object's id (not uid to avoid a str→int cast).
-                turret_key = id(s)
-                in_range_structs = struct_cache.get(turret_key)
-                if in_range_structs is None:
-                    in_range_structs = []
-                    for es in enemy_structs:
-                        dx = es.xy[0] - ax
-                        dy = es.xy[1] - ay
-                        if dx * dx + dy * dy > r_sq:
-                            continue
-                        in_range_structs.append(es)
-                    struct_cache[turret_key] = in_range_structs
-                struct_candidates = []
-                for es in in_range_structs:
-                    if es.hp > 0:
-                        struct_candidates.append(es)
-                target = _pick_target_tower(att_xy, att_player, struct_candidates)
-                is_walker = False
-            if target is None:
-                continue
-            if is_walker:
-                dmg = dmg_walker
-                new_hp, new_sh, died = _apply_damage(target.hp, target.shield, dmg)
-                target.hp, target.shield = new_hp, new_sh
-            else:
-                dmg = dmg_tower
-                new_hp, _sh, died = _apply_damage(target.hp, _F32_ZERO, dmg)
-                target.hp = new_hp
-            events.append({"type": "attack", "attacker_uid": att_uid,
-                           "victim_uid": target.uid, "dmg": dmg,
-                           "from_xy": att_xy, "to_xy": target.xy})
-            if died:
-                events.append({"type": "death", "xy": target.xy, "uid": target.uid,
-                               "type_idx": target.type_idx, "player": target.player,
-                               "removed": False})
+        if target is None:
+            continue
+        if is_walker:
+            dmg = dmg_walker
+            new_hp, new_sh, died = _apply_damage(target.hp, target.shield, dmg)
+            target.hp, target.shield = new_hp, new_sh
+        else:
+            dmg = dmg_tower
+            new_hp, _sh, died = _apply_damage(target.hp, _F32_ZERO, dmg)
+            target.hp = new_hp
+        events.append({"type": "attack", "attacker_uid": att_uid,
+                       "victim_uid": target.uid, "dmg": dmg,
+                       "from_xy": att_xy, "to_xy": target.xy})
+        if died:
+            events.append({"type": "death", "xy": target.xy, "uid": target.uid,
+                           "type_idx": target.type_idx, "player": target.player,
+                           "removed": False})
 
     # Mobile attackers (iterate ALL mobiles, breachers excluded). The
     # `not m.breached` filter on the snapshot above already excludes
@@ -1287,21 +1250,16 @@ def simulate_action_phase(
     # gate} at bottom. See simulate_action_phase_iter for the full
     # engine-citation block; this path keeps the same two-gate exit so
     # the two modes agree on final state.
-    # Use the C-extension kernels if built. Identical semantics, ~3-4×
-    # faster on the mid_game_108_struct_5_mob fixture.
-    _attack_fn = _system_attack_c if _system_attack_c is not None else system_attack
-    _move_fn = _system_move_c if _system_move_c is not None else system_move
-    _clear_fn = _clear_destroyed_c if _clear_destroyed_c is not None else clear_destroyed
     while f < max_frames:
-        _move_fn(state, config, frame_events)
+        system_move(state, config, frame_events)
         # system_collision and system_shield_decay are no-ops in Citadel
         # (shield_decay=0, collisions tracked-but-no-effect). Skipping
         # the function-call overhead saves ~200ns/frame × 70 frames.
         system_shield_give(state, config, frame_events)
         system_breach(state, config, frame_events)
         system_self_destruct(state, config, frame_events)
-        _attack_fn(state, config, frame_events)
-        _clear_fn(state)
+        system_attack(state, config, frame_events)
+        clear_destroyed(state)
         system_remove_own_unit(state, config, frame_events, turn)
 
         # Termination gates (mirror simulate_action_phase_iter):

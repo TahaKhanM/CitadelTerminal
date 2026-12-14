@@ -3,7 +3,7 @@ name = "sim_rs"
 version = "0.1.0"
 edition = "2021"
 authors = ["Muhammad Taha"]
-description = "Bit-exact Rust port of SimCore (Citadel Terminal action-phase simulator)"
+description = "Terminal action-phase simulator for candidate search and replay validation"
 
 [lib]
 name = "sim_rs"
@@ -13,7 +13,7 @@ crate-type = ["cdylib", "rlib"]
 default = ["instrumented"]
 # pyo3 extension-module bindings. Opt-in so `cargo build` / `cargo test` work
 # without a matching Python version. Build the PyO3 extension with:
-#   cargo build --release --features pyo3
+#   maturin develop --release
 pyo3 = ["dep:pyo3"]
 # Emit event-bucket entries (damage/shield/death/selfDestruct). Always on by
 # default so INSTRUMENTED = cross-validator + tests. FAST mode disables via
@@ -26,7 +26,6 @@ pf_counters = []
 
 [dependencies]
 indexmap = "2"
-bumpalo  = "3"
 rayon    = "1.10"
 pyo3     = { version = "0.22", features = ["extension-module", "abi3-py39"], optional = true }
 serde    = { version = "1",    features = ["derive"] }
@@ -42,10 +41,6 @@ codegen-units = 1
 panic = "abort"
 overflow-checks = false
 debug = false
-
-[[bench]]
-name = "action_phase"
-harness = false
 
 [[bench]]
 name = "throughput"

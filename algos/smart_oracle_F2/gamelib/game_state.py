@@ -131,23 +131,33 @@ class GameState:
         Helper function for __parse_state to add units to the map.
         """
         typedef = self.config.get("unitInformation")
+        # Resolve removals after upgrade markers because the removal delay
+        # depends on the upgraded unit's configuration.
+        removals = []
         for i, unit_types in enumerate(units):
+            unit_type = typedef[i]["shorthand"]
             for uinfo in unit_types:
-                unit_type = typedef[i].get("shorthand")
-                sx, sy, shp = uinfo[:3]
-                x, y = map(int, [sx, sy])
-                hp = float(shp)
-                # This depends on RM and UP always being the last types to be processed
+                x, y = int(uinfo[0]), int(uinfo[1])
+                hp = float(uinfo[2])
                 if unit_type == REMOVE:
-                    # Quick fix will deploy engine fix soon
-                    if self.contains_stationary_unit([x,y]):
-                        self.game_map[x,y][0].pending_removal = True
+                    removals.append((x, y, int(hp)))
                 elif unit_type == UPGRADE:
-                    if self.contains_stationary_unit([x,y]):
-                        self.game_map[x,y][0].upgrade()
+                    if self.contains_stationary_unit([x, y]):
+                        self.game_map[x, y][0].upgrade()
                 else:
                     unit = GameUnit(unit_type, self.config, player_number, hp, x, y)
-                    self.game_map[x,y].append(unit)
+                    unit.unit_id = uinfo[3] if len(uinfo) > 3 else None
+                    self.game_map[x, y].append(unit)
+
+        for x, y, remaining in removals:
+            if self.contains_stationary_unit([x, y]):
+                unit = self.game_map[x, y][0]
+                unit.pending_removal = True
+                spec = typedef[UNIT_TYPE_TO_INDEX[unit.unit_type]]
+                delay = spec.get("turnsRequiredToRemove", 2)
+                if unit.upgraded:
+                    delay = spec.get("upgrade", {}).get("turnsRequiredToRemove", delay)
+                unit.turn_start_removal = self.turn_number - int(delay) + remaining
 
     def __resource_required(self, unit_type):
         return self.SP if is_stationary(unit_type) else self.MP

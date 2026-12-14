@@ -11,8 +11,9 @@ jobs:
         with:
           python-version: '3.11'
       - run: python -m pip install 'numpy>=1.24,<3'
-      - run: python -m unittest discover -s tests -p test_evaluation.py -v
-      - run: python tests/test_strategy_regressions.py -v
+      - run: python -m unittest discover -s tests -v
+      - run: python algos/athena/tests/test_action_frame_utils.py
+      - run: python algos/oracle_pure/tests/test_prior_parity.py
       - run: ALGO_UNDER_TEST=oracle_pure python tests/test_strategy_regressions.py -v
       - run: python -m algos.athena.sim.tests.test_float32_propagation
       - run: python -m algos.athena.sim.fuzz --n 240 --seed 42
@@ -22,5 +23,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
       - run: cargo test --locked --lib --tests
         working-directory: algos/athena/sim_rs
+      - run: python -m pip install -r requirements.txt ./algos/athena/sim_rs
+      - run: python tests/test_strategy_regressions.py -v
+      - run: ALGO_UNDER_TEST=oracle_pure python tests/test_strategy_regressions.py -v
+      - run: python -m algos.athena.sim.cross_validate --fuzz 1200 --seed 42

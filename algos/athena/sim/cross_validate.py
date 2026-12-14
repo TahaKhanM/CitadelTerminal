@@ -1,36 +1,8 @@
-"""Python ↔ Rust cross-validation harness (P2 integration gate).
+"""Compare Python and native rollouts from identical deploy states.
 
-For every turn of every ranked replay (and every fuzz config in a
-specified batch), runs both implementations:
-
-    - Python simulate_action_phase on the same initial state
-    - Rust sim_rs.simulate_action_phase (via the PyO3 binding) on a
-      state constructed from the same inputs
-
-and asserts byte-identical final state under the C-tight-coherent gate:
-    * stats: strict (HP / SP / MP exact)
-    * structures: strict multiset (sorted by xy)
-    * mobiles:    uid-sorted multiset with ≤1-ULP-float32 tolerance on
-                  HP+shield (mirrors validator CASCADE band)
-
-Exits 0 only when every run agrees. Any divergence → report first
-failing turn + column + sim/rust values, and exit 1.
-
-PyO3 bindings:
-    The Rust crate exposes a `simulate_action_phase` PyO3 function that
-    accepts a state blob (dict) and returns the post-simulation state.
-    Built via:
-        cd algos/athena/sim_rs
-        maturin develop --release --features pyo3
-
-    If the binding isn't built (import fails), this script reports the
-    missing binding and exits 2 (distinguished from parity-fail).
-
-Usage:
-    python3 -m algos.athena.sim.cross_validate               # ranked
-    python3 -m algos.athena.sim.cross_validate --fuzz 10000  # + fuzz
+Player stats and structures must agree exactly. Mobile HP and shields
+can differ by one float32 ULP. Use --fuzz N for synthetic inputs.
 """
-
 from __future__ import annotations
 
 import argparse
@@ -60,6 +32,8 @@ from sim.fuzz import _GENERATORS, CATEGORIES, _clone_state
 def _try_import_rust():
     try:
         import sim_rs  # type: ignore
+        if not callable(getattr(sim_rs, "simulate_action_phase_py", None)):
+            raise ImportError("the sim_rs source directory has no native entry point")
         return sim_rs
     except ImportError as e:
         print(f"sim_rs PyO3 binding not available ({e})", file=sys.stderr)
@@ -80,10 +54,10 @@ def _compare_final_states(py_state, rs_state, *, tol_ulp: int = 1) -> List[str]:
                 diffs.append(f"{ps}.{field}: py={a} rs={b}")
     # Structures strict multiset (sort by xy).
     sa = sorted((s.xy, int(s.type_idx), bool(s.upgraded), float(s.hp),
-                  str(s.uid), int(s.player))
+                  str(s.uid), int(s.player), s.turn_start_removal)
                  for s in py_state.structures.values())
     sb = sorted((tuple(s["xy"]), int(s["type_idx"]), bool(s["upgraded"]),
-                  float(s["hp"]), str(s["uid"]), int(s["player"]))
+                  float(s["hp"]), str(s["uid"]), int(s["player"]), s["turn_start_removal"])
                  for s in rs_state["structures"])
     if sa != sb:
         for i, (a, b) in enumerate(zip(sa, sb)):
@@ -185,6 +159,9 @@ def main() -> int:
     ap.add_argument("--seed", type=int, default=42)
     args = ap.parse_args()
 
+    if args.fuzz < 0:
+        ap.error("--fuzz must be nonnegative")
+
     sim_rs = _try_import_rust()
     if sim_rs is None:
         return 2
@@ -196,6 +173,11 @@ def main() -> int:
                        / "replays" / "ranked").glob("*.replay"))
     for path in corpus:
         _py_then_rs(path, config, sim_rs, out)
+    if not out["checks"]:
+        print("SKIP ranked parity: no replay turns available", file=sys.stderr)
+        if not args.fuzz:
+            print("Supply --fuzz N for synthetic comparisons.", file=sys.stderr)
+            return 2
     ranked_wall = time.perf_counter() - t0
     fuzz_wall = 0.0
     if args.fuzz > 0:

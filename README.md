@@ -1,92 +1,60 @@
 # Citadel Terminal
 
-[![verify](https://github.com/TahaKhanM/CitadelTerminal/actions/workflows/verify.yml/badge.svg?branch=main)](https://github.com/TahaKhanM/CitadelTerminal/actions/workflows/verify.yml)
+[![Verify simulation and evaluation](https://github.com/TahaKhanM/CitadelTerminal/actions/workflows/verify.yml/badge.svg?branch=main)](https://github.com/TahaKhanM/CitadelTerminal/actions/workflows/verify.yml)
 
-A tournament game agent that combines Python search with a Rust combat simulator for [Correlation One's Terminal](https://terminal.c1games.com/). It compares attack and defence plans against representative opponent responses within an 11-second search budget.
+A Python agent for [Correlation One’s Terminal](https://terminal.c1games.com/) uses a Rust simulator to choose a deployment before the opponent reveals theirs. The main research question is how to spend an **11-second search budget** across more candidate plans, more opponent responses and a second turn of simulation.
 
-The simulator is the core of the project. Fast rollouts let the agent compare more plans, but movement, targeting and floating-point behaviour must still agree with the Java game engine. The Rust implementation exposes combat simulation to Python through PyO3.
+## The decision rule
 
-## Search and simulation
+[Enumeration](algos/smart_oracle_F2/oracle_core/enumerator.py) combines structure layouts with mobile deployments, including the option to save resources. A cap of 2,500 plans makes the search sensitive to template order. A separate probe launches five scouts through each friendly layout to detect routes blocked by the agent’s own structures.
 
-1. Build candidates from defence templates, mobile-unit counts and legal launch positions. The final variant considers up to 2,500 plans.
-2. Select opponent scenarios using a replay-derived prior and observations from completed turns.
-3. Run a cheap first pass, then compare the shortlist against up to six scenarios. Use remaining time for selected second-turn rollouts.
-4. Score health, surviving structures, resources and breaches. Penalise wasted attacks and inconsistent results across scenarios.
+[Opponent modelling](algos/smart_oracle_F2/oracle_core/opponent_model.py) combines counts from 427 development replays, actions observed in the current match and a few synthetic responses. The model ranks affordable actions by weight. A seeded draw chooses a free tile within each launch region.
 
-The candidate templates make search practical under the turn limit. They also constrain what it can discover. Opponent adaptation changes both templates and scenario selection, so it needs evaluation against unseen opponents.
+[Search](algos/smart_oracle_F2/oracle_core/search.py) screens plans against one response and keeps up to 30. On the second pass it scores each plan against up to six responses using
 
-The Rust simulator uses float32 arithmetic to match rounding-sensitive Java behaviour. Its fast path skips detailed replay construction; an instrumented path exposes intermediate state for comparison. The Python reference provides a portable fallback.
+```text
+score = mean(utility) − 0.1 × sample_standard_deviation(utility)
+```
 
-Historical measurements record roughly **14,300 action-phase simulations per second on one core** and **75,000 with ten threads** on a midgame fixture. These measure a specific fixture rather than complete games. [Simulator notes](algos/athena/sim/SIM_PARITY.md) record the conditions and optimisation attempts.
+[Utility](algos/smart_oracle_F2/oracle_core/value.py) rewards health, breaches, surviving structures and reserves. It penalises unproductive spending and blocked routes. The scenario weights choose the shortlist, while the score gives each selected scenario equal weight. The spread penalty measures sensitivity to that particular set of responses. It has no probabilistic confidence interpretation.
 
-## Results
+If time remains, the top three plans get a second turn against the leading response. The search blends 60% of the first-turn score with 40% of the projected score. An interrupted projection leaves the one-turn ranking intact.
+
+## Verification
 
 | Check | Recorded result |
-| --- | --- |
-| Java replay comparison | Historical reports cover 87,677 frames with exact agreement in 19 columns and a documented cascade tolerance in four others. The ranked replay corpus is absent from the public checkout. |
-| Native and synthetic checks | The 8 September 2026 review records 42 Rust tests, 10 evaluation tests, five regressions per search variant and 240 seeded dual-mode cases passing. |
-| F2 against the bundled starter | Two wins with both sides tested and no engine errors. Final F2 health was 33 and 35. [Run record](docs/verification/2026-09-08.json). |
-| Competition standing | The [reconstructed leaderboard](data/CITADEL_LEADERBOARD.md) places team Wick fifth by peak rating among observed teams before the deadline on 26 April 2026. An official final placing is not established. |
+|---|---|
+| Python against Rust | 10,000 synthetic positions with seed 42, no differences under the [comparison rules](algos/athena/sim/SIM_PARITY.md) |
+| Python against Java | 2,338 action frames across 54 turns in two local matches, no differences in the 23 checked fields |
+| F2 against the starter | Both sides completed without engine-reported crashes or timeouts. F2 finished on 38 and 33 HP. [Run record](docs/verification/2026-12-14.json) |
+| Native throughput | About 4,700 rollouts/s in a short [Criterion benchmark](algos/athena/sim_rs/benches/throughput.rs) on a fixed midgame state with 108 structures and five mobiles |
 
-The starter comparison checks that the agent completes games. The development prior uses 427 ranked replays, so repeated evaluation on that pool does not establish tournament strength on unseen opponents. Earlier blanket win-rate and final-placement claims exceed the retained evidence.
+The starter games check integration. They give little information about strength against unseen opponents. The strongest evidence for the search design would come from freezing the templates and prior, then evaluating on a separate pool with paired sides and seeds. The original ranked replay corpus is absent from this checkout.
 
-## Run it
+## Run locally
 
-Use Python 3.11+ and NumPy for the portable simulator. Full matches also need
-Java 10+; native compilation additionally needs Rust and maturin. macOS and
-Linux/WSL are the maintained local platforms.
+Use Python 3.11+ on macOS, Linux or WSL. NumPy runs the portable simulator. The optional native extension needs Rust, and full games need Java 10+.
 
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install -r requirements.txt
-
-# One initial-turn protocol check; rejects turn fallback and malformed output.
+python -m unittest discover -s tests
 ./tools/test.sh algos/smart_oracle_F2
 
-# One full game, isolated config and replay output.
-./tools/run.sh algos/smart_oracle_F2 C1GamesStarterKit-master/python-algo
+# Build the native extension and compare it to the reference.
+python -m pip install ./algos/athena/sim_rs
+python -m algos.athena.sim.cross_validate --fuzz 1200 --seed 42
 
-# One game per side. Increase N for a larger, explicitly chosen evaluation.
-python tools/bestof.py algos/smart_oracle_F2 C1GamesStarterKit-master/python-algo 1 --serial
+# One game per side against the bundled starter.
+python tools/evaluate.py algos/smart_oracle_F2 --n 1 --workers 1 \
+  --replace-opponents --opponents C1GamesStarterKit-master/python-algo
 ```
 
-Set `PYTHON_CMD=/path/to/python` when the engine should launch a particular
-interpreter. Every match now gets its own configuration copy and replay folder;
-`summary.json` preserves outcomes and failure diagnostics. Incomplete engine
-runs are errors, excluded from measured win-rate denominators and make the
-command exit nonzero. The printed Wilson interval is nominal: repeatedly
-running deterministic opponents/seeds does not produce independent evidence.
+Every engine process gets a private copy of the [competition config](configs/competition-game-configs.json). Each evaluation writes its own replay directory and JSON report. [Local testing](docs/workflow/LOCAL_TESTING.md) covers replay validation and benchmarks.
 
-For native simulation, from the activated environment:
+## Competition context
 
-```bash
-python -m pip install 'maturin>=1.4,<2'
-cd algos/athena/sim_rs
-maturin develop --release
-cargo test --locked --lib --tests
-```
+Team Wick was **TAHA and Rham**. Muhammad Taha worked on the search, simulator integration and replay tooling. A [reconstructed snapshot](data/CITADEL_LEADERBOARD.md) on 26 April 2026 put Wick fifth by observed team peak rating with the earlier Oracle agent. The snapshot predates the deadline and cannot establish final placement.
 
-[Local testing details](docs/workflow/LOCAL_TESTING.md) cover the maintained
-verification commands. CI exercises the public, self-contained checks; missing
-ranked replay tests are reported as skipped, not as successful zero-case parity.
-
-## Where to read next
-
-| Path | Purpose |
-|---|---|
-| [`algos/smart_oracle_F2/`](algos/smart_oracle_F2/) | Final competition family, now with dated correctness fixes |
-| [`algos/oracle_pure/`](algos/oracle_pure/) | Earlier search baseline and component tests |
-| [`algos/athena/sim_rs/`](algos/athena/sim_rs/) | Rust state, pathfinding, combat systems and PyO3 bindings |
-| [`algos/athena/sim/`](algos/athena/sim/) | Python reference, synthetic fuzzer and historical parity tooling |
-| [`tools/match_runner.py`](tools/match_runner.py) | Shared isolated engine runner and validated outcome parsing |
-| [`docs/devlog/`](docs/devlog/) | Competition-era experiments, including rejected variants |
-| [`research/`](research/) | Opponent analyses and engine-behavior notes |
-
-## Credits and status
-
-Team **Wick** is recorded as **TAHA and Rham**. Muhammad Taha's commits cover the agent, simulator integration, search and replay workflow.
-
-The engine and starter code come from [Correlation One's starter kit](https://github.com/correlation-one/C1GamesStarterKit). Its [licence](C1GamesStarterKit-master/License.md), including the noncommercial restriction, remains applicable. Other bots are retained as evaluation baselines.
-
-The current branch includes later correctness fixes. The [competition revision](https://github.com/TahaKhanM/CitadelTerminal/tree/ce2142efe5c516f759410b3178bfe30907224377) preserves the submitted-era code. The next evaluation needs a fixed holdout pool and a distributable Java replay corpus. [Engineering review](docs/ENGINEERING_REVIEW.md).
+The [competition-era revision](https://github.com/TahaKhanM/CitadelTerminal/tree/ce2142efe5c516f759410b3178bfe30907224377) predates the [correctness changes](docs/ENGINEERING_REVIEW.md) on this branch. The engine, starter agent and game library come from [Correlation One’s starter kit](https://github.com/correlation-one/C1GamesStarterKit) and remain subject to its [licence](C1GamesStarterKit-master/License.md), including restrictions on commercial use.

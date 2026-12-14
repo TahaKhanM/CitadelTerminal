@@ -67,8 +67,7 @@ pub struct FrameObservation {
 }
 
 /// FAST-mode action phase. Runs frames to completion without materialising
-/// per-frame observations. Accumulates all emitted events into a single
-/// `frame_events` list on the returned `ActionResult`.
+/// per-frame observations. Use the iterator for event history.
 ///
 /// Engine citation: mirror of `sim/pysim.py::simulate_action_phase`.
 ///
@@ -82,46 +81,7 @@ pub fn simulate_action_phase(
     config: &SimConfig,
     max_frames: i32,
 ) -> ActionResult {
-    let p1_start_hp = state.p1.hp;
-    let p2_start_hp = state.p2.hp;
-
-    // Single scratch event buffer reused across frames — FAST mode doesn't
-    // need per-frame history; systems append then we `clear` between frames.
-    // Mirrors pysim.py's simulate_action_phase which similarly reuses one
-    // flat_events list (though Python accumulates; Rust FAST drops).
-    let mut scratch_events: Vec<EventEntry> = Vec::with_capacity(32);
-    let mut f: i32 = 0;
-
-    while f < max_frames {
-        scratch_events.clear();
-
-        system_move(state, config, &mut scratch_events);
-        system_collision(state, config, &mut scratch_events);
-        system_shield_decay(state, config, &mut scratch_events);
-        system_shield_give(state, config, &mut scratch_events);
-        system_breach(state, config, &mut scratch_events);
-        system_self_destruct(state, config, &mut scratch_events);
-        system_attack(state, config, &mut scratch_events);
-
-        clear_destroyed(state, &mut scratch_events);
-        system_remove_own_unit(state, config, &mut scratch_events);
-
-        // Termination gates — mirror pysim.py's simulate_action_phase. Both
-        // apply AFTER this frame's systems (engine: processEndGame(false) +
-        // walkersAlive are checked after gameEngineLoop returns).
-        if state.p1.hp <= 0.0 || state.p2.hp <= 0.0 {
-            f += 1;
-            break;
-        }
-        if state.mobiles.is_empty() {
-            f += 1;
-            break;
-        }
-        f += 1;
-    }
-
-    let p1_dmg = (p2_start_hp - state.p2.hp).max(0.0);
-    let p2_dmg = (p1_start_hp - state.p1.hp).max(0.0);
+    let (p1_dmg, p2_dmg, f) = simulate_action_phase_lite(state, config, max_frames);
 
     // Drop pathfinders + scratch buffers from the cloned final_state — they
     // are 4x ~30 KB vec arrays and a handful of scratch Vecs that tests +
@@ -148,8 +108,7 @@ pub fn simulate_action_phase(
 /// heavy `SimState::clone()` into `ActionResult.final_state`.
 ///
 /// Returns `(p1_damage_dealt, p2_damage_dealt, frame_count)`. Callers that
-/// need the full post-action state should use `simulate_action_phase`
-/// instead.
+/// need the post-action state can read it directly from the mutable input.
 pub fn simulate_action_phase_lite(
     state: &mut SimState,
     config: &SimConfig,

@@ -63,40 +63,6 @@ fn build_state_fixture() -> SimState {
     state
 }
 
-/// Run N sims with ONE system replaced by a no-op wrapper, see net cost.
-fn measure_with_system_skipped<F>(name: &str, template: &SimState, cfg: &SimConfig, n: u32, sys: F)
-where F: Fn(&mut SimState, &SimConfig, &mut Vec<EventEntry>) {
-    let _ = name;
-    let _ = sys;
-    // Actually simpler: measure bypassing one system entirely.
-    // But that breaks correctness — can't measure like that.
-    // Instead: time each system separately with a single outer Instant.
-    let mut acc = 0u128;
-    let mut evs: Vec<EventEntry> = Vec::with_capacity(32);
-    let t = Instant::now();
-    for _ in 0..n {
-        let mut state = template.clone();
-        let mut frames = 0;
-        while frames < 200 {
-            evs.clear();
-            system_move(&mut state, cfg, &mut evs);
-            system_collision(&mut state, cfg, &mut evs);
-            system_shield_decay(&mut state, cfg, &mut evs);
-            system_shield_give(&mut state, cfg, &mut evs);
-            system_breach(&mut state, cfg, &mut evs);
-            system_self_destruct(&mut state, cfg, &mut evs);
-            system_attack(&mut state, cfg, &mut evs);
-            clear_destroyed(&mut state, &mut evs);
-            system_remove_own_unit(&mut state, cfg, &mut evs);
-            if state.p1.hp <= 0.0 || state.p2.hp <= 0.0 { break; }
-            if state.mobiles.is_empty() { break; }
-            frames += 1;
-        }
-    }
-    acc = t.elapsed().as_nanos();
-    println!("{:30} {:>8.2} µs/run", name, acc as f64 / n as f64 / 1000.0);
-}
-
 fn main() {
     let cfg = SimConfig::load(&snapshot_path()).unwrap();
     let mut template = build_state_fixture();

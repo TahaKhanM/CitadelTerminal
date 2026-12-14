@@ -162,7 +162,6 @@ pub struct PathFinder {
     frontier_queue: CoordQueue,
     start_search_at: CoordQueue,
     requires_validation: CoordQueue,
-    possible_steps: CoordQueue,
 
     /// Memoization table — built lazily. For each (x, y, last_move) ∈
     /// [0..28) × [0..28) × {SPAWNED, HORIZONTAL, VERTICAL}, the
@@ -214,7 +213,6 @@ impl PathFinder {
             frontier_queue: CoordQueue::new(),
             start_search_at: CoordQueue::new(),
             requires_validation: CoordQueue::new(),
-            possible_steps: CoordQueue::new(),
             searched_best_idealness: 0,
             searched_curr_pathlength: 0,
             board_invalid: true,

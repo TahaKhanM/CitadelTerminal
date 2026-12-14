@@ -191,7 +191,9 @@ fn sim_state_helpers_and_cloning() {
     let snapshot = s.clone();
 
     // Mutate the original; the snapshot must remain unchanged.
+    s.scratch.structures_dirty = false;
     s.remove_structure(&turret);
+    assert!(s.scratch.structures_dirty);
     assert!(!s.is_occupied((13, 5)));
     assert!(snapshot.is_occupied((13, 5)));
     assert_eq!(snapshot.structures.len(), 1);
@@ -359,4 +361,12 @@ fn config_shorthand_constants_match_python() {
     assert_eq!(SH_SCOUT, "PI");
     assert_eq!(SH_DEMOLISHER, "EI");
     assert_eq!(SH_INTERCEPTOR, "SI");
+}
+
+#[test]
+fn resource_rounding_matches_java_halfway_cases() {
+    use sim_rs::systems::round01;
+    assert_eq!(round01(0.25), 0.3);
+    assert_eq!(round01(-0.25), -0.2);
+    assert_eq!(round01(-0.26), -0.3);
 }

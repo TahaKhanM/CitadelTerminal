@@ -1,37 +1,7 @@
-//! `sim_rs` — bit-exact Rust port of SimCore (Citadel Terminal action-phase
-//! simulator). Mirrors `algos/athena/sim/pysim.py` system-for-system against the
-//! decompiled engine at `research/engine_decompiled/sources/com/c1games/terminal/`.
+//! Action-phase simulation for the Terminal agent.
 //!
-//! # Scope of this scaffold
-//!
-//! This crate is a *scaffold* — the directory layout, Cargo.toml, and module
-//! structure are in place, but the systems are stubbed pending the full port.
-//! The stub exists so downstream tooling (regression runner, cross-validator)
-//! can depend on `sim_rs` with a stable symbol surface while the port lands
-//! module-by-module.
-//!
-//! # Module plan (matches Python sim/)
-//!
-//! | Rust module | Python file              | Engine citations                                     |
-//! |-------------|--------------------------|------------------------------------------------------|
-//! | `state`     | `sim/state.py`           | Game.java, Gameobject.java, HealthComponent.java     |
-//! | `config`    | `sim/config.py`          | Config.java (processUnitInfoInPlace copy-then-patch) |
-//! | `map`       | `sim/map.py`             | MapBounds.java                                       |
-//! | `pathfinder`| `sim/pathfinder.py`      | PathFinder.java + PATHFINDER_SPEC.md                 |
-//! | `proximity` | `sim/proximity.py`       | ProximityArena.java, ProximitySensor.java            |
-//! | `events`    | `sim/event_canonical.py` | Global*.java (GlobalDamaged/Death/Shield/SD/…)       |
-//! | `systems`   | `sim/pysim.py` (frame)   | Game.gameEngineLoop, *System.java                    |
-//! | `fast_mode` | `sim/pysim.py` FAST path | same as `systems` minus observation build            |
-//! | `py_api`    | PyO3 bindings            | —                                                    |
-//!
-//! # Parity contract (C-tight-coherent, final Phase 1.B.1 gate)
-//!
-//! * 19 STRICT columns @ max_err=0 across 23 ranked replays + 10K fuzz
-//! * 4 CASCADE columns (p{1,2}_mobiles + event_{damage,selfDestruct})
-//!   multiset-equal on canonical keys with ≤1-ULP-float32 tolerance on HP+shield,
-//!   <1% of corpus, 100% JVM-HashSet-attributable.
-//! * Python ↔ Rust byte-identical under canonical-key ordering (enforced by
-//!   `algos/athena/sim/cross_validate.py`).
+//! The frame loop lives in `sim`, combat and movement in `systems`.
+//! The optional PyO3 interface accepts the same state as the stdio worker.
 
 pub mod config;
 pub mod events;
@@ -67,7 +37,7 @@ mod py_api {
     use pyo3::types::{PyDict, PyList};
 
     use crate::config::SimConfig;
-    use crate::sim::simulate_action_phase;
+    use crate::sim::simulate_action_phase_lite;
     use crate::state::{Mobile, PlayerStats, SimState, Structure};
 
     fn parse_uid_str(s: &str) -> PyResult<u32> {
@@ -77,76 +47,78 @@ mod py_api {
         })
     }
 
+    fn required<'py>(d: &Bound<'py, PyDict>, key: &str) -> PyResult<Bound<'py, PyAny>> {
+        d.get_item(key)?
+            .ok_or_else(|| pyo3::exceptions::PyKeyError::new_err(key.to_owned()))
+    }
+
+    fn coordinates(d: &Bound<'_, PyDict>, key: &str) -> PyResult<(i32, i32)> {
+        let [x, y] = required(d, key)?.extract::<[i32; 2]>()?;
+        Ok((x, y))
+    }
+
     fn build_state_from_dict(d: &Bound<'_, PyDict>) -> PyResult<SimState> {
-        let turn: i32 = d.get_item("turn")?
-            .ok_or_else(|| pyo3::exceptions::PyKeyError::new_err("turn"))?
+        let turn: i32 = required(d, "turn")?
             .extract()?;
         let mut state = SimState::new(turn);
-        let p1 = d.get_item("p1")?
-            .ok_or_else(|| pyo3::exceptions::PyKeyError::new_err("p1"))?;
+        let p1 = required(d, "p1")?;
         let p1 = p1.downcast::<PyDict>()?;
         state.p1 = PlayerStats {
-            hp: p1.get_item("hp")?.unwrap().extract::<f64>()? as f32,
-            sp: p1.get_item("sp")?.unwrap().extract::<f64>()? as f32,
-            mp: p1.get_item("mp")?.unwrap().extract::<f64>()? as f32,
+            hp: required(p1, "hp")?.extract::<f64>()? as f32,
+            sp: required(p1, "sp")?.extract::<f64>()? as f32,
+            mp: required(p1, "mp")?.extract::<f64>()? as f32,
         };
-        let p2 = d.get_item("p2")?
-            .ok_or_else(|| pyo3::exceptions::PyKeyError::new_err("p2"))?;
+        let p2 = required(d, "p2")?;
         let p2 = p2.downcast::<PyDict>()?;
         state.p2 = PlayerStats {
-            hp: p2.get_item("hp")?.unwrap().extract::<f64>()? as f32,
-            sp: p2.get_item("sp")?.unwrap().extract::<f64>()? as f32,
-            mp: p2.get_item("mp")?.unwrap().extract::<f64>()? as f32,
+            hp: required(p2, "hp")?.extract::<f64>()? as f32,
+            sp: required(p2, "sp")?.extract::<f64>()? as f32,
+            mp: required(p2, "mp")?.extract::<f64>()? as f32,
         };
-        let structs = d.get_item("structures")?
-            .ok_or_else(|| pyo3::exceptions::PyKeyError::new_err("structures"))?;
+        let structs = required(d, "structures")?;
         let structs = structs.downcast::<PyList>()?;
         for item in structs.iter() {
             let s = item.downcast::<PyDict>()?;
-            let xy: (i32, i32) = s.get_item("xy")?.unwrap().extract::<Vec<i32>>().map(|v| (v[0], v[1]))?;
-            let tsr_raw = s.get_item("turn_start_removal")?.unwrap();
-            let tsr: Option<i32> = if tsr_raw.is_none() {
-                None
-            } else {
-                Some(tsr_raw.extract::<i32>()?)
-            };
-            let uid_s: String = s.get_item("uid")?.unwrap().extract()?;
+            let xy: (i32, i32) = coordinates(s, "xy")?;
+            let tsr = s.get_item("turn_start_removal")?
+                .map(|v| v.extract::<Option<i32>>()).transpose()?.flatten();
+            let uid_s: String = required(s, "uid")?.extract()?;
             state.structures.insert(xy, Structure {
                 xy,
-                type_idx: s.get_item("type_idx")?.unwrap().extract::<i32>()?,
-                upgraded: s.get_item("upgraded")?.unwrap().extract::<bool>()?,
-                hp: s.get_item("hp")?.unwrap().extract::<f64>()? as f32,
+                type_idx: required(s, "type_idx")?.extract::<i32>()?,
+                upgraded: required(s, "upgraded")?.extract::<bool>()?,
+                hp: required(s, "hp")?.extract::<f64>()? as f32,
                 uid: parse_uid_str(&uid_s)?,
-                player: s.get_item("player")?.unwrap().extract::<u8>()?,
+                player: required(s, "player")?.extract::<u8>()?,
                 turn_start_removal: tsr,
                 shielded_already: Vec::new(),
             });
         }
-        let mobs = d.get_item("mobiles")?
-            .ok_or_else(|| pyo3::exceptions::PyKeyError::new_err("mobiles"))?;
+        let mobs = required(d, "mobiles")?;
         let mobs = mobs.downcast::<PyList>()?;
         for item in mobs.iter() {
             let m = item.downcast::<PyDict>()?;
-            let xy: (i32, i32) = m.get_item("xy")?.unwrap().extract::<Vec<i32>>().map(|v| (v[0], v[1]))?;
-            let spawn_xy: (i32, i32) = m.get_item("spawn_xy")?.unwrap().extract::<Vec<i32>>().map(|v| (v[0], v[1]))?;
-            let uid_s: String = m.get_item("uid")?.unwrap().extract()?;
+            let xy: (i32, i32) = coordinates(m, "xy")?;
+            let spawn_xy: (i32, i32) = coordinates(m, "spawn_xy")?;
+            let uid_s: String = required(m, "uid")?.extract()?;
             state.mobiles.push(Mobile {
                 xy,
-                type_idx: m.get_item("type_idx")?.unwrap().extract::<i32>()?,
-                hp: m.get_item("hp")?.unwrap().extract::<f64>()? as f32,
-                shield: m.get_item("shield")?.unwrap().extract::<f64>()? as f32,
+                type_idx: required(m, "type_idx")?.extract::<i32>()?,
+                hp: required(m, "hp")?.extract::<f64>()? as f32,
+                shield: required(m, "shield")?.extract::<f64>()? as f32,
                 uid: parse_uid_str(&uid_s)?,
-                player: m.get_item("player")?.unwrap().extract::<u8>()?,
+                player: required(m, "player")?.extract::<u8>()?,
                 spawn_xy,
-                target_edge: m.get_item("target_edge")?.unwrap().extract::<i32>()?,
-                steps_taken: m.get_item("steps_taken")?.unwrap().extract::<i32>()?,
-                move_buildup: m.get_item("move_buildup")?.unwrap().extract::<f64>()? as f32,
-                last_move: m.get_item("last_move")?.unwrap().extract::<i32>()?,
-                finished_navigating: m.get_item("finished_navigating")?.unwrap().extract::<bool>()?,
-                reached_target: m.get_item("reached_target")?.unwrap().extract::<bool>()?,
-                breached: m.get_item("breached")?.unwrap().extract::<bool>()?,
+                target_edge: required(m, "target_edge")?.extract::<i32>()?,
+                steps_taken: required(m, "steps_taken")?.extract::<i32>()?,
+                move_buildup: required(m, "move_buildup")?.extract::<f64>()? as f32,
+                last_move: required(m, "last_move")?.extract::<i32>()?,
+                finished_navigating: required(m, "finished_navigating")?.extract::<bool>()?,
+                reached_target: required(m, "reached_target")?.extract::<bool>()?,
+                breached: required(m, "breached")?.extract::<bool>()?,
             });
         }
+        state.finish_loading().map_err(pyo3::exceptions::PyValueError::new_err)?;
         Ok(state)
     }
 
@@ -218,7 +190,7 @@ mod py_api {
             .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(
                 format!("config load failed: {e}")))?;
         let mut state = build_state_from_dict(&state_dict)?;
-        let _ = simulate_action_phase(&mut state, &cfg, 200);
+        simulate_action_phase_lite(&mut state, &cfg, 200);
         sim_state_to_dict(py, &state)
     }
 

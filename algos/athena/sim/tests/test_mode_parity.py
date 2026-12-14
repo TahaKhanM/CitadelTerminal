@@ -141,7 +141,11 @@ def main() -> int:
         frames, _ = _parse_replay(path)
         deploys = _index_deploy_frames(frames)
         actions_first = _index_first_action_frames(frames)
-        total_turns += sum(1 for t in deploys if t in actions_first)
+        count = sum(1 for t in deploys if t in actions_first)
+        if not count:
+            print(f"FAIL {path.name}: no comparable turns")
+            return 1
+        total_turns += count
         if diffs:
             for t, kind in diffs:
                 failures.append((path.name, t, kind))

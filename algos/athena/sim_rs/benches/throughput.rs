@@ -130,6 +130,7 @@ fn build_state_fixture() -> SimState {
             breached: m["breached"].as_bool().unwrap()
         });
     }
+    state.finish_loading().expect("valid fixture");
     state
 }
 
@@ -139,8 +140,7 @@ fn throughput_bench(c: &mut Criterion) {
     // Toy fixture — retained for baseline comparability.
     {
         let mut template = build_state_toy();
-        // Pre-warm pathfinders once — shared via clone() across bench iters,
-        // matching the PyO3 batch-API usage pattern.
+        // Pre-warm pathfinders outside the timed loop.
         sim_rs::systems::ensure_pathfinders(&mut template);
         let mut group = c.benchmark_group("simulate_action_phase");
         group.throughput(Throughput::Elements(1));
@@ -155,7 +155,7 @@ fn throughput_bench(c: &mut Criterion) {
         group.finish();
     }
 
-    // Realistic mid-game fixture — primary metric for the 25K target.
+    // Same midgame state for both result formats.
     {
         let mut template = build_state_fixture();
         sim_rs::systems::ensure_pathfinders(&mut template);
@@ -169,8 +169,7 @@ fn throughput_bench(c: &mut Criterion) {
                 black_box(r);
             });
         });
-        // Lite variant: skips the final_state clone — matches the batch
-        // PyO3 API pattern where callers only need damage totals.
+        // The Python binding reads the mutated state directly and skips the final clone.
         group.bench_function("mid_game_108_struct_5_mob_lite", |b| {
             b.iter(|| {
                 let mut state = template.clone();
