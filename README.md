@@ -25,8 +25,8 @@ If time remains, the top three plans get a second turn against the leading respo
 | Check | Recorded result |
 |---|---|
 | Python against Rust | 10,000 synthetic positions with seed 42, no differences under the [comparison rules](algos/athena/sim/SIM_PARITY.md) |
-| Python against Java | 2,338 action frames across 54 turns in two local matches, no differences in the 23 checked fields |
-| F2 against the starter | Both sides completed without engine-reported crashes or timeouts. F2 finished on 38 and 33 HP. [Run record](docs/verification/2026-12-14.json) |
+| Python against Java | 2,540 action frames across 55 turns in two local matches, no differences in the 23 checked fields |
+| F2 against the starter | Both sides completed without engine-reported crashes or timeouts. F2 finished on 38 and 31 HP. [Run record](docs/verification/2026-12-14.json) |
 | Native throughput | About 4,700 rollouts/s in a short [Criterion benchmark](algos/athena/sim_rs/benches/throughput.rs) on a fixed midgame state with 108 structures and five mobiles |
 
 The starter games check integration. They give little information about strength against unseen opponents. The strongest evidence for the search design would come from freezing the templates and prior, then evaluating on a separate pool with paired sides and seeds. The original ranked replay corpus is absent from this checkout.

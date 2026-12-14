@@ -1,0 +1,156 @@
+{
+  "date": "2026-12-14",
+  "source_revision": "45b32777e8763e720332857744c8b9cb902d4ea6",
+  "purpose": "Check local execution on both sides and replay agreement with the Java engine.",
+  "platform": "Darwin arm64",
+  "python": "3.13.12",
+  "numpy": "2.4.4",
+  "java": "OpenJDK 21.0.11",
+  "backend": "PyO3 release wheel built with maturin build --locked --release",
+  "engine_sha256": "0b72f7b37a1d482d57ce84e8841f8e1ba6adc071160b6c5cac79df31ab74b524",
+  "config_sha256": "d6e6ab82408e6029580768b76b7e5aa58ae88afaba66db25c4c045c787575d1b",
+  "command": "python tools/evaluate.py algos/smart_oracle_F2 --replace-opponents --opponents C1GamesStarterKit-master/python-algo --n 1 --workers 1",
+  "matches": [
+    {
+      "game_id": 1,
+      "p1": "smart_oracle_F2",
+      "p2": "python-algo",
+      "winner": "p1",
+      "p1_hp": 38.0,
+      "p2_hp": -3.0,
+      "turns": 27,
+      "returncode": 0,
+      "engine_stats": {
+        "duration": 34379,
+        "winner": 1,
+        "player1": {
+          "stationary_resource_spent": 145.0,
+          "dynamic_resource_spoiled": 2.9,
+          "crashed": false,
+          "name": "smart_oracle_F2",
+          "dynamic_resource_destroyed": 41.0,
+          "time_damage_taken": 0,
+          "dynamic_resource_spent": 84.0,
+          "stationary_resource_left_on_board": 121.0,
+          "timeout_death": false,
+          "points_scored": 43.0,
+          "total_computation_time": 28593
+        },
+        "frames": 1259,
+        "player2": {
+          "stationary_resource_spent": 80.0,
+          "dynamic_resource_spoiled": 8.4,
+          "crashed": false,
+          "name": "python-algo",
+          "dynamic_resource_destroyed": 73.0,
+          "time_damage_taken": 0,
+          "dynamic_resource_spent": 77.0,
+          "stationary_resource_left_on_board": 57.0,
+          "timeout_death": false,
+          "points_scored": 2.0,
+          "total_computation_time": 246
+        },
+        "turns": 26
+      },
+      "replay_sha256": "beb0e7d22f8f328f821e390f9d1e794fc88d884dfd11d1ec06bd424948fddcf8"
+    },
+    {
+      "game_id": 2,
+      "p1": "python-algo",
+      "p2": "smart_oracle_F2",
+      "winner": "p2",
+      "p1_hp": -1.0,
+      "p2_hp": 31.0,
+      "turns": 28,
+      "returncode": 0,
+      "engine_stats": {
+        "duration": 29759,
+        "winner": 2,
+        "player1": {
+          "stationary_resource_spent": 86.0,
+          "dynamic_resource_spoiled": 9.5,
+          "crashed": false,
+          "name": "python-algo",
+          "dynamic_resource_destroyed": 58.0,
+          "time_damage_taken": 0,
+          "dynamic_resource_spent": 83.0,
+          "stationary_resource_left_on_board": 60.0,
+          "timeout_death": false,
+          "points_scored": 9.0,
+          "total_computation_time": 252
+        },
+        "frames": 1281,
+        "player2": {
+          "stationary_resource_spent": 148.0,
+          "dynamic_resource_spoiled": 0.8,
+          "crashed": false,
+          "name": "smart_oracle_F2",
+          "dynamic_resource_destroyed": 51.0,
+          "time_damage_taken": 0,
+          "dynamic_resource_spent": 92.0,
+          "stationary_resource_left_on_board": 101.0,
+          "timeout_death": false,
+          "points_scored": 41.0,
+          "total_computation_time": 24814
+        },
+        "turns": 27
+      },
+      "replay_sha256": "37cd891b98709e77a13a775780cb836ecdccb86e8909223c904a96d27f3446b1"
+    }
+  ],
+  "f2_compute": {
+    "p50_turn_ms": 813.0,
+    "p95_turn_ms": 2165.3,
+    "p99_turn_ms": 2264.82
+  },
+  "validation": {
+    "command": "python -m algos.athena.sim.validate --full $RUN_DIR/vs_python-algo/*.replay",
+    "turns": 55,
+    "action_frames": 2540,
+    "frame_count_mismatches": 0,
+    "nonmatching_frames_by_column": {
+      "p1_hp": 0,
+      "p2_hp": 0,
+      "p1_sp": 0,
+      "p2_sp": 0,
+      "p1_mp": 0,
+      "p2_mp": 0,
+      "p1_structures": 0,
+      "p1_mobiles": 0,
+      "p1_removal_pseudo": 0,
+      "p1_upgrade_pseudo": 0,
+      "p2_structures": 0,
+      "p2_mobiles": 0,
+      "p2_removal_pseudo": 0,
+      "p2_upgrade_pseudo": 0,
+      "event_attack": 0,
+      "event_breach": 0,
+      "event_damage": 0,
+      "event_death": 0,
+      "event_melee": 0,
+      "event_move": 0,
+      "event_selfDestruct": 0,
+      "event_shield": 0,
+      "event_spawn": 0
+    }
+  },
+  "synthetic_native_comparison": {
+    "seed": 42,
+    "positions": 10000,
+    "differences": 0
+  },
+  "notes": "The original ranked corpus is unavailable. This run uses the starter only. Local replay hashes identify the run but the replay files are excluded from source control.",
+  "criterion_quick": {
+    "command": "cargo bench --locked --bench throughput -- --quick",
+    "working_directory": "algos/athena/sim_rs",
+    "fixture": "mid_game_turn.json",
+    "fixture_sha256": "4042354ec4b7d21b5560aca2ee7aabe7a0ea805232b47a65dccfe1b7b9355c8e",
+    "structures": 108,
+    "mobiles": 5,
+    "point_estimate_rollouts_per_second": {
+      "full_result": 4612.2,
+      "lite_result": 4722.4
+    },
+    "scope": "Development timing on the same fixture, collected before the final packaging and dead-code cleanup. Excludes Python overhead. Results vary with hardware and load."
+  }
+}
