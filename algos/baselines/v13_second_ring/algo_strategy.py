@@ -1,18 +1,8 @@
-"""v13 second-ring + reactive-defense fix.
+"""Second-ring defence tuned on v12 losses.
 
-Addresses §5.2 and §5.6 of REPLAY_ANALYSIS_2026-04-23_v12.md:
-  §5.2 Second-ring Turrets at [11,5]/[16,5] upgraded by T10 — covers
-       dominant breach tiles (18,4)=39, (9,4)=22, (19,5)=10, (11,2)=8
-       which lay OUTSIDE the range-3.5 coverage of v12's [7,9]/[20,9].
-  §5.6 Reactive defense: try backing tiles (x,y+1), (x±1,y+1), (x±1,y)
-       in preference order instead of clamping to the breach tile itself.
-
-§5.3 (early outer corners) was explored but caused re-routing of enemy
-Scouts to (7,6) on BOTTOM_LEFT edge (uncovered until [7,9] upgrades at
-T2). Reverted. Outer corners remain deferred to _build_defense T10.
-
-Preserved from v12: T0 opening, deep sidelane [7,9]/[20,9], _best_spawn
-path-damage scorer, _pressure_response interceptor-plug.
+The tiles (18,4), (9,4), (19,5) and (11,2) accounted for 79 of the 129
+breaches in that sample. Upgrading the inner pair covers those routes.
+Building the outer corners early diverted scouts to the exposed (7,6).
 """
 import gamelib
 import json
@@ -89,10 +79,6 @@ class AlgoStrategy(gamelib.AlgoCore):
                     break
 
     def _spend_hoard(self, gs):
-        """Convert idle SP into second-ring defences targeting the actual
-        hot-spots per §5.2. [11,5]/[16,5] upgraded cover (18,4)/(9,4)/
-        (19,5)/(11,2) — 79 of 129 breaches across the v12 loss set.
-        """
         t = gs.turn_number
         if t < 5:
             return
@@ -117,12 +103,8 @@ class AlgoStrategy(gamelib.AlgoCore):
             gs.attempt_upgrade([[20, 10], [8, 10]])
 
     def _reactive_defense(self, gs):
-        """Place a backing Turret one tile inward from a scored-on tile.
-
-        §5.6 fix: v12's build = [x, min(max(y+1, 0), 13)] clamped (0,13)
-        to itself (the breach tile). Try multiple candidates with side-
-        aware preference and fall through if out-of-bounds or occupied.
-        """
+        # Clamping y + 1 would place a turret on the breach itself at y = 13.
+        # Try the inward neighbours first.
         placed = set()
         for loc in self.scored_on[-8:]:
             x, y = loc
