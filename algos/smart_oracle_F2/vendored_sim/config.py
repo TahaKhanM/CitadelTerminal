@@ -1,22 +1,5 @@
-"""SimCore config loader — typed accessors over citadel_config_snapshot.json.
-
-Canonical source: `_raw_unit_information` (an exact copy of what engine.jar
-serves at game start, per unitInformation in replays). All StructureSpec /
-MobileSpec values are DERIVED by re-implementing engine.jar's
-Config.processUnitInfoInPlace / Config.java:184-190 copy-then-patch
-semantics. We do not maintain a hand-curated `_derived_lookup_for_sim_core`
-block — that was historically a source of silent drift (notably EF.upgrade
-mispriced at 2 SP instead of 4 because its live config has no cost1 key
-and the upgrade inherits base.cost1=4).
-
-The snapshot uses pre-rename shorthands (FF/EF/DF/PI/EI/SI), matching what
-the live server delivers. See memory/citadel_runtime_shorthands.md.
-
-Drift guard: run `python3 -m algos.athena.sim.drift_check
-<path/to/ranked.replay>` (or via the regression harness) to verify every
-gameplay-relevant field in `_raw_unit_information` matches the replay's
-live `unitInformation`.
-"""
+"""Load the competition snapshot using the engine’s upgrade inheritance rules.
+For example, a support upgrade inherits its base cost of four structure points."""
 
 from __future__ import annotations
 

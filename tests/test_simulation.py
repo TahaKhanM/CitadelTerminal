@@ -60,7 +60,7 @@ class SimulationTests(unittest.TestCase):
             self.assertFalse(validate._print_phase1b_report(report))
 
     def test_standalone_agents_have_matching_simulators(self):
-        for module in ("config", "map", "pathfinder", "proximity", "pysim", "state"):
+        for module in ("config", "map", "pathfinder", "pysim", "state"):
             reference = (ROOT / "algos/athena/sim" / f"{module}.py").read_bytes()
             for agent in ("smart_oracle_F2", "oracle_pure"):
                 copy = ROOT / "algos" / agent / "vendored_sim" / f"{module}.py"

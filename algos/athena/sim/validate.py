@@ -276,7 +276,7 @@ def _collect_upgraded_uids(frames: List[dict]) -> Dict[int, set]:
 
 # --------------------------------------------------------- per-turn HP validate
 #
-# Back-compat Phase 1.A summary (used when validator is invoked without --full
+# Health summary (used when the validator is invoked without --full
 # or from existing diff tools). Exact code from the pre-Phase-1.B validator.
 
 @dataclass
@@ -303,7 +303,7 @@ class TurnValidation:
 
 
 def validate_replay(path: Path, config: SimConfig) -> List[TurnValidation]:
-    """Phase 1.A: run SimCore once per turn and compare to the next deploy
+    """Run the reference once per turn and compare to the next deploy
     frame. Used for fast regression checks."""
     frames, _ = _parse_replay(path)
     deploys = _index_deploy_frames(frames)
@@ -364,7 +364,7 @@ def _aggregate(rows: List[TurnValidation]) -> Dict[str, float]:
 
 
 def validate_corpus(replays_dir: Path, config: SimConfig) -> Dict[str, dict]:
-    """Phase 1.A corpus gate — HP-delta only."""
+    """Measure health changes across a replay corpus."""
     paths = sorted(replays_dir.glob("*.replay"))
     report = {}
     t0 = time.perf_counter()
@@ -383,7 +383,7 @@ def validate_corpus(replays_dir: Path, config: SimConfig) -> Dict[str, dict]:
 
 
 # ==========================================================================
-# PHASE 1.B — 23-column frame-level parity table
+# Frame-level replay comparison
 # ==========================================================================
 
 # -------------------------------------- Column definitions & extractors ---
@@ -807,7 +807,7 @@ def _print_phase1a_report(report: dict) -> bool:
         print(f"  max hp err = {overall_max:.2f}  (gate: ≤2.0 HP = 5% of 40)")
         print(f"  mean hp err = {overall_mean:.2f} (gate: ≤0.4 HP = 1% of 40)")
         gate = "PASS" if (overall_max <= 2.0 and overall_mean <= 0.4) else "FAIL"
-        print(f"  Phase 1 gate: {gate}")
+        print(f"  Health comparison: {gate}")
         return gate == "PASS"
     print("No comparable replay turns")
     return False
@@ -829,7 +829,7 @@ def _print_phase1b_report(report: dict) -> bool:
         print("No comparable action frames. Supply replay paths after --full.")
         return False
     print("=" * 78)
-    print(f"Phase 1.B — full-state parity | {tm['total_frames']} frames across "
+    print(f"Full-state replay comparison | {tm['total_frames']} frames across "
           f"{tm['total_turns']} turns | wall={tm['wall_s']:.2f}s")
     print(f"  throughput: {tm['sims_per_s']:6.1f} sims/s  |  "
           f"{tm['frames_per_s']:6.0f} frames/s")
@@ -900,6 +900,5 @@ if __name__ == "__main__":
         print(f"aggregate: {agg}")
         sys.exit(0 if rows and agg["max_hp_err"] <= 2 and agg["mean_hp_err"] <= 0.4 else 1)
     else:
-        # Default = Phase 1.A HP-delta summary (back-compat).
         report = validate_corpus(replays_dir, config)
         sys.exit(0 if _print_phase1a_report(report) else 1)

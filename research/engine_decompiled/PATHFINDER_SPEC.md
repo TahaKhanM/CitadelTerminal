@@ -1,16 +1,9 @@
-# Engine.jar PathFinder — behavioral spec
+# Pathfinding behaviour
 
-All line citations point at
-`research/engine_decompiled/sources/com/c1games/terminal/game/systems/map/path/PathFinder.java`
-(decompiled from `engine.jar` with CFR 0.152).
-
-Purpose of this doc: give a Python porter enough to write a bit-exact
-reproduction, without reading 491 lines of decompiled Java. This is the
-source of truth for `algos/athena/sim/pathfinder.py`; starter-gamelib's
-`navigation.py` is NOT and does not match the engine on some
-wall-death-mid-turn scenarios.
-
----
+The line numbers refer to PathFinder.java extracted from the competition
+engine with CFR 0.152. The [reference pathfinder](../../algos/athena/sim/pathfinder.py)
+updates its distance field when walls are destroyed mid-turn. The starter
+library can choose a different route in that situation.
 
 ## 1. Instance model
 

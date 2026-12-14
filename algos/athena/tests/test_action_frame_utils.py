@@ -1,9 +1,4 @@
-"""Phase 0.5 gate: action-frame utilities produce deterministic output on
-known replays AND explicitly guard the player_index flip (raw JSON 1/2 vs
-starter API 0/1). Run from repo root:
-
-    python3 algos/athena/tests/test_action_frame_utils.py
-"""
+"""Exercise raw frame IDs and deterministic turn aggregation."""
 
 from __future__ import annotations
 

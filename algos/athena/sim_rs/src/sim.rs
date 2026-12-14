@@ -1,33 +1,6 @@
-//! Top-level action-phase driver — Rust port of `sim/pysim.py`'s
-//! `simulate_action_phase` (FAST) and `simulate_action_phase_iter`.
-//!
-//! # Frame loop (engine citation: Game.java:167-195, GameMain.runLoop:268-318)
-//!
-//! Each action frame runs the systems in this order:
-//!
-//! ```text
-//! system_move
-//!   system_collision      (no-op)
-//!   system_shield_decay   (no-op on Citadel config)
-//!   system_shield_give
-//!   system_breach
-//!   system_self_destruct
-//!   system_attack
-//! clear_destroyed           (pop dead units)
-//! system_remove_own_unit    (RemoveOwnUnitSystem; refund+death, removed=true)
-//! ```
-//!
-//! # Termination gates (mirror pysim.py exactly)
-//!
-//! 1. `HP <= 0` for either player (engine: `processEndGame(false)`,
-//!    GameMain.runLoop:301).
-//! 2. `state.mobiles.empty()` (engine: walkersAlive scan,
-//!    GameMain.runLoop:296-300).
-//! 3. `frame_counter >= max_frames` safety cap (SimCore convention; engine
-//!    has no hard cap).
-//!
-//! Both gates are applied AFTER the frame's systems and `clear_destroyed` run
-//! (matches pysim.py and `GameMain.runLoop` order).
+//! Run movement, shielding, breaches, self-destruction and attacks, then
+//! clean up casualties and due removals. Termination is checked after each
+//! frame so a turn with no moving units still has one observation.
 
 use crate::config::SimConfig;
 use crate::events::EventEntry;

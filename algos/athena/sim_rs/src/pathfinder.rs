@@ -1,20 +1,5 @@
-//! Bit-exact Rust port of engine.jar `PathFinder` + `CoordQueue`.
-//!
-//! Engine sources:
-//!   research/engine_decompiled/sources/com/c1games/terminal/game/systems/
-//!     map/path/PathFinder.java (491 LOC, CFR 0.152 output)
-//!   research/engine_decompiled/sources/com/c1games/terminal/game/systems/
-//!     map/path/CoordQueue.java (76 LOC)
-//!
-//! See `research/engine_decompiled/PATHFINDER_SPEC.md` for the full spec with
-//! line citations; this file mirrors `algos/athena/sim/pathfinder.py`
-//! line-for-line semantically (the Python port is the byte-identical
-//! reference; cross_validate.py enforces Python ↔ Rust equality).
-//!
-//! Ownership: 4 `PathFinder` instances per game — one per target edge
-//! (TR=0, TL=1, BL=2, BR=3). Each maintains persistent state across frames:
-//! walls added via `put(x,y)`, removed via `remove(x,y)`, validation runs
-//! lazily inside `get_step`.
+//! Incremental pathfinding on the diamond board. Each target edge owns a
+//! distance field and a next-step cache. Obstacle updates invalidate cached steps.
 
 use indexmap::IndexMap;
 
@@ -58,11 +43,7 @@ pub struct CoordQueue {
 }
 
 impl CoordQueue {
-    /// CoordQueue.java:6-12 — engine uses cap=200; we use 64 ints (32 coords,
-    /// power of two) so index arithmetic compiles to AND-with-mask instead of
-    /// modulo. possible_steps never exceeds 5 entries, requires_validation is
-    /// bounded by 4 neighbors + 1 self, and the BFS queues peak under 50 for
-    /// a 28×28 diamond — 64 covers the common case with doubling on overflow.
+    /// A power-of-two capacity allows a mask instead of division on each wrap.
     pub fn new() -> Self {
         Self {
             data: vec![0i32; 64],
@@ -163,12 +144,8 @@ pub struct PathFinder {
     start_search_at: CoordQueue,
     requires_validation: CoordQueue,
 
-    /// Memoization table — built lazily. For each (x, y, last_move) ∈
-    /// [0..28) × [0..28) × {SPAWNED, HORIZONTAL, VERTICAL}, the
-    /// deterministic next step plus the generation at which it was recorded.
-    /// A cache entry is valid iff `gen == current_gen`. On wall put/remove
-    /// we just bump `current_gen` instead of clearing all 2352 entries — so
-    /// invalidation is O(1) regardless of cache size.
+    /// A generation counter invalidates cached steps after a wall changes.
+    /// The incoming direction matters when several steps have equal distance.
     step_cache: Box<[[(i8, i8); 3]; 784]>,
     step_cache_gen: Box<[[u32; 3]; 784]>,
     current_gen: u32,
@@ -182,13 +159,7 @@ pub struct PathFinder {
 }
 
 impl PathFinder {
-    /// Constructor — PathFinder.java:43-80.
-    ///
-    /// * Pre-marks the 4 triangular corners of the diamond as WALL so
-    ///   off-diamond tiles behave identically to real walls (lines 62-70).
-    /// * Flags every `perfect` (edge) tile OPEN with pathlength=0,
-    ///   idealness=MAX_VALUE, and sets `perfectLookup[]` (lines 71-76).
-    /// * Marks each entry in `walls` as WALL (lines 77-79).
+    /// Construct a distance field for one target edge.
     pub fn new(
         dimension: i32,
         direction: (i32, i32),
@@ -475,12 +446,7 @@ impl PathFinder {
         }
     }
 
-    /// PathFinder.java:243-309.
-    ///
-    /// BFS outward from `(target_x, target_y)` across all non-WALL cells.
-    /// Populates `parent_direction[]`, `start_search_at`,
-    /// `searched_best_idealness`, and `searched_curr_pathlength` so that
-    /// `validate()` can walk back from anchor(s) to the target.
+    /// Recompute distances for the affected region.
     fn idealness_search(&mut self, target_x: i32, target_y: i32) {
         Self::zero_bool(&mut self.explored);
         Self::zero_int(&mut self.visited);
@@ -656,24 +622,8 @@ impl PathFinder {
         }
     }
 
-    /// Eagerly populate `step_cache` for every on-arena non-wall (x, y, d)
-    /// triple. One-time O(n² × 3 × BFS) cost amortised across every bench iter
-    /// that clones this pathfinder. A clone inherits the populated cache, so
-    /// subsequent sims spend ~4 ns per get_step (cache hit) instead of ~900 ns
-    /// (full BFS).
-    ///
-    /// WARNING: MUST skip cells where `status == STATUS_WALL`. Calling
-    /// `get_step` on a wall cell corrupts pathfinder state: `validate_rv`
-    /// invokes `idealness_search` on the wall target, which treats it as a
-    /// tiebreak candidate (`start_search_at.push(x, y)` with idealness=0) and
-    /// the outer BFS then overwrites the wall cell's `status` to OPEN and its
-    /// `pathlength` to 0. Because `self.index(oob, oob) == 0` clamps off-arena
-    /// queries to the (0, 0) corner, a downstream query on an OOB neighbor
-    /// sees the just-corrupted (0, 0) = OPEN with pathlength 0, and filter #4
-    /// gleefully picks it — resulting in paths that step off the arena.
-    /// Observed empirically: scouts at (13, 0) would receive `(13, -1)` as
-    /// their next tile and walk off-board. See examples/cache_stats.rs for
-    /// the minimal repro that drove this safeguard.
+    /// Precompute steps on traversable tiles only. Querying a wall can mark
+    /// it as reachable, corrupting subsequent searches.
     pub fn prewarm_step_cache(&mut self) {
         for y in 0..self.dimension {
             for x in 0..self.dimension {
@@ -690,17 +640,8 @@ impl PathFinder {
 
     // ----------------------------------------------------- public: query + step
 
-    /// PathFinder.java:345-412.
-    ///
-    /// 6-step filter pipeline per `PATHFINDER_SPEC.md` §6. Uses a stack-
-    /// allocated 5-slot `InlineStepList` instead of the CoordQueue because
-    /// possible_steps has at most 5 entries (self + 4 neighbors) — the ring
-    /// buffer has modulo and bounds-check overhead we pay for no reason.
-    ///
-    /// Memoization: after the first call on any (x, y, last_move) key, the
-    /// result is cached in `step_cache`. Subsequent calls with the same key
-    /// return immediately. The cache is invalidated (cleared) by `put()` and
-    /// `remove()` since a wall change can alter path results.
+    /// Select the next tile from the current cell and its four neighbours.
+    /// Use the incoming direction to resolve equally short paths.
     #[inline]
     pub fn get_step(&mut self, unit_x: i32, unit_y: i32, prev_direction: u8) -> (i32, i32) {
         // Cache check — hot path. `unit_x/unit_y` are always in [0, 28) for
@@ -747,7 +688,7 @@ impl PathFinder {
         self.validate_rv();
 
         // Filter #1: compact by running min pathlength (front-to-back).
-        // `s` MUST be initialized to i32::MAX (PATHFINDER_SPEC.md §6.7).
+        // Start above every reachable distance, including dead-end detours.
         let mut s: i32 = I32_MAX;
         let mut w: usize = 0;
         for i in 0..ps_len {
@@ -871,11 +812,7 @@ pub fn edge_direction(edge: i32) -> (i32, i32) {
     }
 }
 
-/// Factory for the 4 per-edge PathFinders, keyed by edge id (0..=3).
-/// Mirrors `algos/athena/sim/pathfinder.py::make_pathfinders`.
-///
-/// `edge_to_perfects[edge_id]` is the list of perfect (edge) tiles for that
-/// edge — caller passes the result of `crate::map::edge_tiles(edge_id)`.
+/// Construct one pathfinder per target edge.
 pub fn make_pathfinders(
     dimension: i32,
     walls: &[(i32, i32)],

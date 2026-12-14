@@ -1,15 +1,4 @@
-"""Plan dataclass + candidate_plans generator.
-
-A Plan is the aggregate set of commits a player can make in a single deploy
-phase: structure builds, upgrades, removals, mobile spawns. `candidate_plans`
-produces a shortlist of ≤N budget-feasible, non-dominated plans so Phase 3
-search can evaluate each via the simulator.
-
-Design goals:
-- Bounded (≤ max_plans = 20) to keep Phase 3 under the 1.5 s turn budget.
-- Diverse across strategic axes: defense-heavy, offense-heavy, Support-stacking.
-- Cheap to generate: O(budget) per plan, no exhaustive search.
-"""
+"""Generate a bounded set of affordable, non-dominated deployment plans."""
 
 from __future__ import annotations
 

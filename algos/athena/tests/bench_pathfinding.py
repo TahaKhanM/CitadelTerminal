@@ -1,12 +1,4 @@
-"""Phase 0 gate: verify athena's vendored gamelib pathfinds >=4x faster than
-the starter kit's queue.Queue-based gamelib.
-
-Each flavour is benchmarked in its own subprocess with its own sys.path so the
-two gamelib packages never collide in a single interpreter.
-
-Run from repo root:
-    python3 algos/athena/tests/bench_pathfinding.py
-"""
+"""Compare the cached pathfinder with the starter implementation."""
 
 import json
 import os

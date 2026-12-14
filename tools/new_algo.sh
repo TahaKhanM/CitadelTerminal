@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Scaffold a new algo by copying the starter template (or an existing algo).
+# Create a new agent by copying the starter template (or an existing algo).
 # Usage:
 #   ./tools/new_algo.sh <new_name>                 # copies python-algo starter
 #   ./tools/new_algo.sh <new_name> <source_algo>   # copies from algos/<source> or a path

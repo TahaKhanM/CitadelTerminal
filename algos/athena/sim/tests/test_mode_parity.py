@@ -1,29 +1,4 @@
-"""Dual-mode parity test (Phase 1.B.2).
-
-SimCore ships two execution modes:
-
-  * FAST (`simulate_action_phase`): runs the frame loop to completion
-    with no per-frame observation materialization. Events are still
-    appended to a flat list for consumers who need them post-phase, but
-    no dict per frame is built and no p{1,2}Units snapshot is taken.
-  * INSTRUMENTED (`simulate_action_phase_iter`): yields one observation
-    dict per action frame, shaped like the engine's replay action-phase
-    frame. Pays snapshot cost every frame, required by the validator
-    and downstream replay-style consumers.
-
-Both modes share the exact same system-call sequence and state
-mutations (pysim.py). This test runs every v13 ranked replay twice —
-once per mode — and asserts that final state (HP/SP/MP, structures
-set, mobiles set, upgrade flags) is byte-identical. If the two modes
-ever diverge, something the instrumentation path does has mutated
-state, which would quietly invalidate downstream planning.
-
-Run:
-  python3 -m algos.athena.sim.tests.test_mode_parity
-Exit code:
-  0 if every replay matches
-  1 if any final-state delta detected
-"""
+"""Compare fast and instrumented final states on available ranked replay turns."""
 
 from __future__ import annotations
 

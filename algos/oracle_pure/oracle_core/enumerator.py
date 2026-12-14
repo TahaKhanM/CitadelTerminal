@@ -164,28 +164,14 @@ def _enumerate_defense_templates(game_state, config, sp_budget: float,
     """Return ~30-40 distinct defense plans, all feasible at sp_budget."""
     plans: List[ActionPlan] = []
 
-    # 1. EMPTY (just save SP — useful for early-game banking)
+    # EMPTY (just save SP — useful for early-game banking)
     p = ActionPlan(name="defense:none", archetype="none")
     p.sp_cost = 0.0
     plans.append(p)
 
-    # 2. Defense templates — diverse mixes the search picks among.
-    #
-    # ATOM ORDERING NOTE: each template is a PRIORITY ORDERED list of
-    # atoms. _build_defense_plan greedily places atoms while SP allows.
-    # If SP runs out partway through, later atoms go unplaced. Therefore
-    # the order REALLY matters, and we offer multiple templates with
-    # different priority orderings so the search can find the best fit
-    # for current SP.
-    #
-    # CRITICAL: INNER_CORNER_TURRETS at (1,13) and (26,13) intercept
-    # the corner-breach path scouts use to walk around clustered
-    # interior defense. They MUST appear early in templates that
-    # claim to be "real defense."
+    # Order matters because the budget can run out partway through a layout.
 
-    # Heuristic_v1-style ordering: turrets first then walls. Wins
-    # because scout rushes are blunted by turrets first; walls fill
-    # in after.
+    # Protect the corners first and spend the balance on walls.
     p = _build_defense_plan(
         "defense:t0_full",
         ANCHOR_TURRETS + INNER_CORNER_TURRETS + SIDELANE_TURRETS +
@@ -280,7 +266,7 @@ def _enumerate_defense_templates(game_state, config, sp_budget: float,
     if p:
         plans.append(p)
 
-    # 3. Wall-heavy (wall row + corner turrets only)
+    # Wall-heavy (wall row + corner turrets only)
     p = _build_defense_plan(
         "defense:wall_heavy",
         INNER_CORNER_TURRETS + WALL_ROW_Y12 + EDGE_WALLS,
@@ -289,7 +275,7 @@ def _enumerate_defense_templates(game_state, config, sp_budget: float,
     if p:
         plans.append(p)
 
-    # 4. Corner-heavy (anchor corners with edge walls)
+    # Corner-heavy (anchor corners with edge walls)
     p = _build_defense_plan(
         "defense:corner_heavy",
         OUTER_CORNER_TURRETS + INNER_CORNER_TURRETS + EDGE_WALLS,
@@ -298,7 +284,7 @@ def _enumerate_defense_templates(game_state, config, sp_budget: float,
     if p:
         plans.append(p)
 
-    # 5. Side-biased (left-heavy and right-heavy)
+    # Side-biased (left-heavy and right-heavy)
     left_atoms = [(TURRET_IDX, 7, 9), (TURRET_IDX, 8, 11), (TURRET_IDX, 4, 11),
                   (TURRET_IDX, 1, 13), (TURRET_IDX, 11, 11), (TURRET_IDX, 13, 11),
                   (WALL_IDX, 2, 13), (WALL_IDX, 4, 13)]
@@ -314,7 +300,7 @@ def _enumerate_defense_templates(game_state, config, sp_budget: float,
     if p:
         plans.append(p)
 
-    # 6. Support-back-row + minimal defense
+    # Support-back-row + minimal defense
     p = _build_defense_plan(
         "defense:supports_only",
         SUPPORTS_BACK,
@@ -323,7 +309,7 @@ def _enumerate_defense_templates(game_state, config, sp_budget: float,
     if p:
         plans.append(p)
 
-    # 7. Second-ring (deep defenders)
+    # Second-ring (deep defenders)
     p = _build_defense_plan(
         "defense:second_ring",
         ANCHOR_TURRETS + SECOND_RING,
@@ -332,7 +318,7 @@ def _enumerate_defense_templates(game_state, config, sp_budget: float,
     if p:
         plans.append(p)
 
-    # 8. Upgrades-only — pick K most-damaged structures, upgrade them.
+    # Upgrades-only — pick K most-damaged structures, upgrade them.
     upgrade_candidates = []
     for x in range(ARENA_DIM):
         for y in range(ARENA_HALF_Y):
@@ -377,7 +363,7 @@ def _enumerate_defense_templates(game_state, config, sp_budget: float,
             plan.mp_cost = 0.0
             plans.append(plan)
 
-    # 9. Refund-and-replace: remove K most-damaged turrets (refund) + place fresh nearby.
+    # Refund-and-replace: remove K most-damaged turrets (refund) + place fresh nearby.
     damaged_turrets = []
     for x in range(ARENA_DIM):
         for y in range(ARENA_HALF_Y):
@@ -406,7 +392,7 @@ def _enumerate_defense_templates(game_state, config, sp_budget: float,
         plan.mp_cost = 0.0
         plans.append(plan)
 
-    # 10. Reactive patches: turret near a recent breach
+    # Reactive patches: turret near a recent breach
     if recent_breaches:
         for k_breaches in (1, 2):
             atoms = []
@@ -427,7 +413,7 @@ def _enumerate_defense_templates(game_state, config, sp_budget: float,
             if p:
                 plans.append(p)
 
-    # 11. Skeleton + upgrade (combined: build atoms + upgrade existing)
+    # Skeleton + upgrade (combined: build atoms + upgrade existing)
     if upgrade_candidates:
         upg_subset = [(x, y) for cost, idx, x, y, _ in upgrade_candidates[:4]]
         p = _build_defense_plan(
@@ -471,7 +457,7 @@ def _enumerate_offense_options(game_state, config, mp_budget: float
     """Return ~50-200 offense plans, all feasible at mp_budget."""
     plans: List[ActionPlan] = []
 
-    # 1. HOLD ALL MP (no offensive action — banks for next turn)
+    # HOLD ALL MP (no offensive action — banks for next turn)
     p = ActionPlan(name="offense:hold", archetype="hold")
     p.sp_cost = 0.0
     p.mp_cost = 0.0
@@ -494,7 +480,7 @@ def _enumerate_offense_options(game_state, config, mp_budget: float
     max_demos = int(mp_budget // max(demo_cost, 1e-6))
     max_ints = int(mp_budget // max(int_cost, 1e-6))
 
-    # 2. Scout rush from each launcher × multiple batch sizes
+    # Scout rush from each launcher × multiple batch sizes
     scout_batches = [4, 6, 8, 10, 12, 16, max_scouts]
     scout_batches = sorted({n for n in scout_batches if 1 <= n <= max_scouts})
     for x, y in legal_launchers:
@@ -509,7 +495,7 @@ def _enumerate_offense_options(game_state, config, mp_budget: float
             p.mp_cost = cost
             plans.append(p)
 
-    # 3. Demolisher rush from each launcher × batches (only if MP ≥ 3)
+    # Demolisher rush from each launcher × batches (only if MP ≥ 3)
     if max_demos >= 1:
         demo_batches = [1, 2, 3, 4, 6, max_demos]
         demo_batches = sorted({n for n in demo_batches if 1 <= n <= max_demos})
@@ -525,7 +511,7 @@ def _enumerate_offense_options(game_state, config, mp_budget: float
                 p.mp_cost = cost
                 plans.append(p)
 
-    # 4. Interceptor screen — small batches from launcher, anti-rush
+    # Interceptor screen — small batches from launcher, anti-rush
     if max_ints >= 1:
         int_batches = [1, 2, 3, max_ints]
         int_batches = sorted({n for n in int_batches if 1 <= n <= max_ints})
@@ -546,7 +532,7 @@ def _enumerate_offense_options(game_state, config, mp_budget: float
                 p.mp_cost = cost
                 plans.append(p)
 
-    # 5. Mixed wave: 1 demo (frontline crusher) + N scouts (cleanup)
+    # Mixed wave: 1 demo (frontline crusher) + N scouts (cleanup)
     if max_demos >= 1 and max_scouts >= 4:
         for x, y in [(13, 0), (14, 0), (3, 10), (24, 10)]:
             if not _is_legal_spawn_tile(game_state, x, y):
@@ -566,7 +552,7 @@ def _enumerate_offense_options(game_state, config, mp_budget: float
                     p.mp_cost = cost
                     plans.append(p)
 
-    # 6. Two-prong: split MP across both center launchers
+    # Two-prong: split MP across both center launchers
     if max_scouts >= 4:
         for n_each in (3, 4, 6):
             cost = 2 * n_each * scout_cost

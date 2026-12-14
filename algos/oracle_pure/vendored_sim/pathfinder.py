@@ -1,20 +1,5 @@
-"""Bit-exact port of engine.jar `PathFinder` + `CoordQueue`.
-
-Source:
-  research/engine_decompiled/sources/com/c1games/terminal/game/systems/
-    map/path/PathFinder.java (491 LOC, CFR 0.152 output)
-  research/engine_decompiled/sources/com/c1games/terminal/game/systems/
-    map/path/CoordQueue.java  (76 LOC)
-
-See research/engine_decompiled/PATHFINDER_SPEC.md for the full spec
-with line citations.
-
-Ownership model: 4 `PathFinder` instances per game (one per target edge).
-Each maintains persistent state across frames. Walls added via `put(x,y)`,
-removed via `remove(x,y)`. `get_step(x, y, prev_direction)` returns the
-next tile coordinates — caller also uses it to detect same-tile return
-for `finished_navigating`.
-"""
+"""Incremental pathfinding over the diamond board. A separate distance field
+serves each target edge. A change to the blocked tiles invalidates cached steps."""
 
 from __future__ import annotations
 

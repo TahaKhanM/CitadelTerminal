@@ -1,48 +1,5 @@
-"""SimCore stratified fuzzer (Phase 1.B.4).
-
-Produces deterministic, reproducible starting-state configurations
-across 12 stratified categories, runs SimCore's action phase on each,
-and persists any failing configuration to
-`algos/athena/sim/fuzz_regression/<category>/<hash>.json` for later
-replay + fix.
-
-Categories
-----------
-1.  empty_board          no structures, no mobiles
-2.  single_mobile        1 mobile, empty defense
-3.  wall_maze            walls-only dense
-4.  turret_wall_mix      turrets + walls at a defensive ring
-5.  support_heavy        many base Supports (1 HP each, one-shot)
-6.  support_upgraded     several upgraded Supports + friendly swarm
-7.  scout_swarm          many Scouts at one edge
-8.  demo_column          Demolishers + walls (artillery archetype)
-9.  interceptor_mass     Interceptors + long path
-10. se_destruct_dead_end paths terminate in enclosed pockets
-11. edge_corner_spawn    mobiles at corner tiles only
-12. max_budget           SP/MP saturated; every legal placement used
-
-Each category has its own generator producing configs with reproducible
-random seeds. A single fuzz run draws seeds from a single master
-randint stream, so re-running with the same master seed reproduces
-the same 1M configs byte-identically.
-
-Determinism guarantee: np.random.default_rng(master_seed) + per-config
-seeded RNGs. Python hash-order and set iteration order are NOT used in
-generators.
-
-Usage
------
-Scaffold (fast): python3 -m algos.athena.sim.fuzz --n 100 --seed 42
-Long run (background): python3 -m algos.athena.sim.fuzz --n 1000000 --seed 42
-
-Miss handling
--------------
-A miss is any config where simulate_action_phase (FAST) diverges from
-simulate_action_phase_iter (INSTRUMENTED) in final state, OR raises an
-exception, OR violates a runtime invariant. The config is serialized
-to fuzz_regression/<category>/<config_sha>.json. Fix the simulator,
-add the config to a regression corpus, continue fuzzing.
-"""
+"""Generate reproducible positions across twelve categories. Compare final
+states from fast and instrumented rollouts and save the first failing inputs."""
 
 from __future__ import annotations
 

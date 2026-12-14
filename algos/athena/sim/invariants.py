@@ -1,32 +1,5 @@
-"""SimCore runtime invariants (Phase 1.B.4 Stream B).
-
-Every invariant is a cheap assertion over SimState (+ optional events
-and config) that MUST hold at any post-frame or post-turn point. Each
-cites its engine source-line so violations point directly at the
-authority.
-
-Usage:
-    from sim.invariants import check_all
-    check_all(state, config, events=None)
-
-Invariants raise AssertionError with message "INVARIANT-<GROUP-NNN>
-<one-line rule>: ..." on violation. Catch at the top-level caller
-(fuzzer, regression runner) to persist the config.
-
-Groups:
-    HP-###   HP / shield bounds and death semantics
-    RES-###  Resource non-negativity / caps
-    ST-###   Structure placement + geometry
-    MB-###   Mobile state + movement bookkeeping
-    UID-###  UID model consistency
-    PF-###   PathFinder state
-    EV-###   Event-log consistency
-    TG-###   Targeting / attack preconditions
-    RM-###   Removal / upgrade
-    BX-###   Bit-exact / dtype
-
-Count: 75 invariants (per Phase 1.B.4 floor).
-"""
+"""Assertions on simulator state, geometry, resource bounds and event consistency.
+Each failure identifies the rule and the offending unit or balance."""
 
 from __future__ import annotations
 
@@ -87,11 +60,6 @@ def _check_hp_shield(state: SimState, config: SimConfig) -> None:
         if s.type_idx == IDX_SUPPORT and s.upgraded:
             assert float(s.hp) <= float(config.support_upg.hp) + 1e-3, \
                 f"INVARIANT-HP-007 upg support.hp <= 40: {s.uid}={float(s.hp)}"
-
-    # HP-008: float32 death threshold — any HP >0 and <0.001 is about-to-die
-    # but not yet. HealthComponent.java death check: `<= 0.001f`.
-    for m in state.mobiles:
-        assert not (0.0 < float(m.hp) < -1.0), "unreachable; HP-008 placeholder"
 
     # HP-009: combined hp+shield for a mobile should not exceed 2× spec.hp
     # in this competition (shield accumulation bounded by # Supports × shield).
@@ -193,16 +161,6 @@ def _check_structures(state: SimState, config: SimConfig) -> None:
             raise AssertionError(
                 f"INVARIANT-ST-007 struct.uid int-parseable: {s.uid!r}"
             )
-
-    # ST-008: no mobile-on-structure tile (engine enforces at spawn time).
-    # Mobiles and structures can share a tile mid-flight, so this is a
-    # turn-boundary check only; at action-phase frames mobiles DO occupy
-    # structure tiles while moving through. Held: structures and mobiles
-    # NOT both on the same tile AT SAME FRAME when mobile is finished
-    # navigating. Soft-check: just ensure the two sets don't collide
-    # on a "no-movement" turn (placeholder).
-    # (Omitted: would false-flag legitimate mid-flight transits.)
-
 
 # ----------------------------------------------------------------- Mobiles
 

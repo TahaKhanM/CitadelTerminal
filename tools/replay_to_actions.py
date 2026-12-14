@@ -1,37 +1,5 @@
 #!/usr/bin/env python3
-"""
-replay_to_actions.py — Extract per-turn per-player actions from a Citadel
-replay file into a deterministic JSON schema. Feeds SimCore validation
-(Phase 1) and offense/defense analysis (later phases).
-
-Schema produced for each turn:
-  {
-    "turn":         <int>,
-    "starting_state": {
-       "p1": {"hp":40.0,"sp":8.0,"mp":1.0},
-       "p2": {"hp":40.0,"sp":8.0,"mp":1.0},
-       "p1_structures": [[x,y,type_idx,hp,unit_id,pending_removal],...],
-       "p2_structures": [...],
-    },
-    "p1_actions": {
-       "spawns":    [[x,y,type_idx], ...],          # structures + mobile units, in order
-       "upgrades":  [[x,y], ...],
-       "removes":   [[x,y], ...],                   # inferred from pending_removal flag deltas
-    },
-    "p2_actions": { ... same shape ... },
-    "result": {"turns": <int>, "winner": 1|2|None}
-  }
-
-Player index conventions:
-  * Raw replay action-frame player fields use 1=self, 2=opponent (matches
-    the way the replay was recorded from p1's perspective).
-  * p1/p2 fields here are relative to the replay recording (p1 == the first
-    player, p2 == the second). We do NOT flip to 0/1.
-
-CLI:
-    python3 tools/replay_to_actions.py <replay.replay> [--out actions.json]
-    python3 tools/replay_to_actions.py --all replays/ranked/    # batch mode
-"""
+"""Reconstruct per-turn actions from a recorded game."""
 
 from __future__ import annotations
 

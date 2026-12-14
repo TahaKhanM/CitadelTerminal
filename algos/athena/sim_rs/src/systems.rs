@@ -1,37 +1,5 @@
-//! Per-frame action-phase systems — Rust port of `algos/athena/sim/pysim.py`.
-//!
-//! Frame-loop order (verified from engine.jar bytecode; see
-//! `research/engine_decompiled/sources/com/c1games/terminal/game/Game.java:167-182
-//! gameEngineLoop`):
-//!
-//! ```text
-//! clear_destroyed  (start of gameEngineLoop)
-//!   → system_move
-//!   → system_collision
-//!   → system_shield_decay
-//!   → system_shield_give
-//!   → system_breach
-//!   → system_self_destruct
-//!   → system_attack
-//! clear_destroyed  (end of gameEngineLoop)
-//! system_remove_own_unit   (runRemoveOwnUnitSystem, GameMain.runLoop:316)
-//! ```
-//!
-//! All arithmetic is performed in `f32` to mirror engine's Java 32-bit float
-//! precision exactly (Cluster I parity). Python sim pins np.float32 via its
-//! `FP32` helper; this port uses native `f32` for the same bit-for-bit trace.
-//!
-//! # Engine source citations
-//!
-//! * `systems/NavigateToEdgeSystem.java:35`  — `system_move`
-//! * `systems/CollisionSystem.java`          — `system_collision` (no-op)
-//! * `systems/ShieldSystem.java:28-57`       — `system_shield_decay` + `system_shield_give`
-//! * `systems/BreachSystem.java:21-37`       — `system_breach`
-//! * `systems/SelfDestructSystem.java:24-63` — `system_self_destruct`
-//! * `systems/TargetAndAttackSystem.java:25-120` — `system_attack`
-//! * `systems/RemoveOwnUnitSystem.java:20-34` — `system_remove_own_unit`
-//! * `HealthComponent.java:62-89`            — `_apply_damage` shared helper
-//! * `Game.java:167-195 gameEngineLoop / clearDestroyedGameObjects` — frame order
+//! Frame systems for the action phase. The driver in sim.rs fixes their order.
+//! Health, speed and shield arithmetic use the same precision as Java floats.
 
 use crate::config::{SimConfig, IDX_SUPPORT, IDX_TURRET};
 use crate::events::EventEntry;
@@ -41,11 +9,7 @@ use crate::map::{
 use crate::pathfinder::{HORIZONTAL, VERTICAL};
 use crate::state::SimState;
 
-/// Push an event into the per-frame buffer — completely elided when the
-/// `instrumented` feature is disabled. FAST builds don't even CONSTRUCT
-/// the EventEntry (no String clones, no alloc). INSTRUMENTED builds (the
-/// default, used by tests + cross-validator) behave exactly like a direct
-/// `events.push(...)`.
+/// Compile out event construction when only the final state is needed.
 #[cfg(feature = "instrumented")]
 macro_rules! push_event {
     ($events:expr, $entry:expr) => { $events.push($entry) };
@@ -94,15 +58,8 @@ fn edge_set(edge: i32) -> &'static [(i32, i32)] {
 
 // -------------------------------------------- shared damage helper (HealthComponent)
 
-/// Engine damage flow — port of `HealthComponent.dealDamageToHealthComponent`
-/// (HealthComponent.java:62-89).
-///
-/// Returns `(new_hp, new_shield, died)`. `died` is `true` only on the first
-/// alive→dead transition, per the `currentHP <= 0.001f && oldHP > 0.0f` gate.
-///
-/// Shield absorption: if `shield >= dmg`, damage is fully absorbed (no HP loss).
-/// Otherwise shield is wiped and the remainder hits HP, gated by the death
-/// check above.
+/// Return health, shield and whether the hit crossed the death threshold.
+/// Only the first transition from positive HP can emit a death event.
 pub fn apply_damage(target_hp: f32, target_shield: f32, dmg: f32) -> (f32, f32, bool) {
     if dmg <= 0.0 {
         return (target_hp, target_shield, false);
@@ -118,25 +75,8 @@ pub fn apply_damage(target_hp: f32, target_shield: f32, dmg: f32) -> (f32, f32, 
 
 // --------------------------------------------------------------- pathfinders
 
-/// Lazily initialize the 4 per-edge PathFinder instances from current
-/// structures. Mirror of `sim/pysim.py::_ensure_pathfinders`.
-/// Build the 4-edge pathfinder container eagerly, but only populate the
-/// edges actually needed by live mobiles — each `PathFinder::new` allocates
-/// ~30 KB of state arrays and is the single biggest per-sim cost, so we defer
-/// until a mobile with that `target_edge` appears. In the common mid-game
-/// fixture (all 5 mobiles target EDGE_TOP_RIGHT) this cuts pathfinder init
-/// from 4 instances to 1.
-/// First-call pathfinder builder. Only constructs `PathFinder` instances for
-/// target_edges that actually appear in live mobiles — the engine holds 4
-/// pathfinders but SimCore sims a single action phase where typically only
-/// 1 edge is needed (e.g. all scouts target EDGE_TOP_RIGHT). Each
-/// `PathFinder::new` allocates ~30 KB of state arrays, so pruning unused
-/// edges cuts the per-sim init cost by up to 4x.
-///
-/// Called only when `state.pathfinders.is_none()` (start of first frame).
-/// Public so external benches can pre-warm a template state once and share
-/// the built pathfinders via `SimState::clone()` across sims, amortising the
-/// ~2.5 µs `PathFinder::new` cost over many iterations.
+/// Build pathfinders only for target edges used this turn. A single wave
+/// often needs one of the four edges, so defer the other allocations.
 pub fn ensure_pathfinders(state: &mut SimState) {
     use crate::pathfinder::{edge_direction, PathFinder};
     // Fast-path: at least one slot is occupied → all needed ones were built
@@ -181,36 +121,16 @@ pub fn ensure_pathfinders(state: &mut SimState) {
                 cy = ny;
             }
         }
-        // NOTE: the old `pf.prewarm_step_cache()` full-arena scan has been
-        // replaced by `warmup_via_mobile_paths` below. Scan-order prewarm
-        // produced pathfinder-state divergence with the Python reference on
-        // 6/10,000 `max_budget` fuzz configs (cross_validate 2026-04-24):
-        // prewarm's per-tile get_step invocations leave `pathlength` /
-        // `status` in an order-dependent state that differs from a fresh
-        // on-demand BFS for certain wall mazes, and the wrong result gets
-        // cached. Walking only the tiles each mobile will actually query
-        // produces a safe warm cache AND matches the subsequent sim's
-        // access pattern exactly (zero wasted cache entries).
+        // Warm the cache in the order units will visit tiles. An arena-wide scan
+        // can change the lazy search order and select a different path.
         state.pathfinders[edge as usize] = Some(Box::new(pf));
     }
 }
 
 // ================================================================ system_move
 
-/// Exact port of `NavigateToEdgeSystem.moveComponents`
-/// (research/engine_decompiled/sources/com/c1games/terminal/game/systems/
-/// NavigateToEdgeSystem.java:35-70).
-///
-/// For each navigating mobile:
-///   1. `buildup += speed`
-///   2. if `buildup < 0.9999` → skip frame
-///   3. `buildup -= 1.0`
-///   4. `nextTile = pathfinder.get_step(pos.x, pos.y, last_move)`
-///   5. `last_move = HORIZONTAL` if ny == y else `VERTICAL`
-///   6. if delta == (0, 0) → `finished_navigating=true`, `reached_target =
-///      (xy in nav_targets)`
-///   7. else move body, increment stepsTaken, emit move event (strict bucket —
-///      NOT canonicalized).
+/// Advance fractional speed until the unit can move. Returning the current
+/// tile ends navigation, but a breach requires the assigned target edge.
 pub fn system_move(state: &mut SimState, config: &SimConfig, _events: &mut Vec<EventEntry>) {
     ensure_pathfinders(state);
     // Borrow the static per-edge tables. Zero alloc, 'static slices.
@@ -256,11 +176,7 @@ pub fn system_move(state: &mut SimState, config: &SimConfig, _events: &mut Vec<E
 
 // ============================================================ system_collision
 
-/// Engine citation: `systems/CollisionSystem.java`. The engine doesn't
-/// destroy units here — it only populates per-frame collision lists consumed
-/// by shield/SD/attack. SimCore computes ranges directly via Euclidean
-/// distance inside each later system, so this is a no-op. Kept in frame-order
-/// as an explicit marker.
+/// The competition rules apply no direct collision damage.
 pub fn system_collision(_state: &mut SimState, _config: &SimConfig, _events: &mut Vec<EventEntry>) {
     // intentionally empty
 }
@@ -279,20 +195,8 @@ pub fn system_shield_decay(
 
 // ============================================================ system_shield_give
 
-/// Engine citation: `ShieldSystem.processShieldGiveSystem`
-/// (research/engine_decompiled/sources/com/c1games/terminal/game/systems/
-/// ShieldSystem.java:28-57).
-///
-/// For each live Support with `shieldPerUnit > 0`, find friendly mobile units
-/// within `shield_range`. Apply shield amount once per (support, mobile) pair
-/// across the entire action phase (engine's `shieldedAlready` HashSet).
-///
-/// Shield amount (verified via bytecode):
-/// ```text
-/// distance_from_mid = |13.5 - support.y| - 0.5
-/// amount = shieldPerUnit + (13.0 - distance_from_mid) * bonusShieldPerY
-///        = shieldPerUnit + (13.5 - |13.5 - support.y|) * bonusShieldPerY
-/// ```
+/// Each support shields a particular mobile at most once per action phase.
+/// Its distance from the starting edge determines the upgrade bonus.
 pub fn system_shield_give(
     state: &mut SimState,
     config: &SimConfig,
@@ -386,14 +290,7 @@ pub fn system_shield_give(
 
 // =============================================================== system_breach
 
-/// Engine citation: `BreachSystem.breachProcess`
-/// (research/engine_decompiled/sources/com/c1games/terminal/game/systems/
-/// BreachSystem.java:21-37).
-///
-/// Gate: `finished_navigating AND reached_target`.
-/// Effects: apply `breach_damage` to enemy HP, refund `metal_for_breach` SP
-/// to own player, destroy the unit (and mark `breached=true` so system_attack
-/// skips it).
+/// Score a unit on its target edge, credit the refund and disable its attack.
 pub fn system_breach(state: &mut SimState, config: &SimConfig, events: &mut Vec<EventEntry>) {
     // Collect (hp_damage, breacher_player) + breacher info so we can apply to
     // state.p1/p2 stats without borrow conflicts.
@@ -441,23 +338,8 @@ pub fn system_breach(state: &mut SimState, config: &SimConfig, events: &mut Vec<
 
 // ========================================================== system_self_destruct
 
-/// Engine citation: `SelfDestructSystem.processSelfDestructs`
-/// (research/engine_decompiled/sources/com/c1games/terminal/game/systems/
-/// SelfDestructSystem.java:24-63).
-///
-/// Gate: `finished_navigating AND NOT reached_target AND steps_taken >=
-/// selfDestructStepsRequired`. Breachers are excluded via the `breached`
-/// flag (they have reached_target=true anyway — defensive check).
-///
-/// Effects: deal `self_destruct_damage_walker` to enemy mobiles in range;
-/// deal `self_destruct_damage_tower` to enemy structures in range; destroy
-/// the self-destructor. Units stuck but haven't walked 5 tiles are silently
-/// removed without AOE.
-///
-/// Event order per SDer matches engine's SelfDestructSystem.java:32-60:
-///   1. Damage + optional Death for each victim (walker → tower).
-///   2. GlobalSelfDestruct event (one or two, depending on damage equality).
-///   3. GlobalDeath for the SDer itself.
+/// A stopped unit outside its target edge disappears. Apply area damage only
+/// after the minimum step count. Record victim damage before the unit’s death.
 pub fn system_self_destruct(
     state: &mut SimState,
     config: &SimConfig,
@@ -636,22 +518,8 @@ pub fn system_self_destruct(
 
 // =============================================================== system_attack
 
-/// Engine-source: `TargetAndAttackSystem.pickUnit`
-/// (research/engine_decompiled/sources/com/c1games/terminal/game/systems/
-/// TargetAndAttackSystem.java).
-///
-/// Priority (all f32):
-///   1. closer  (strict `<`)
-///   2. equal-distance AND less HP+shield
-///   3. equal-distance AND equal HP AND closer to start edge (|y - start_pos|)
-///   4. equal-distance AND equal HP AND equal-to-start AND farther from center
-///      (|x - 13.5| LARGER)
-///   5. equal-distance AND equal HP AND equal-to-start AND equal-from-center
-///      AND larger uid (as integer)
-/// Pick target structure by tile. Structures are looked up on demand from
-/// `state.structures` so the caller doesn't have to materialise
-/// `Vec<&Structure>` per attacker. UID tiebreak is computed lazily — the
-/// parse + compare only fire if distance+HP+start+center all tied (rare).
+/// Break distance ties by durability, distance to the attacker’s starting edge,
+/// distance from the centre line and finally the larger numeric unit ID.
 #[inline]
 fn pick_target_struct(
     state: &SimState,
@@ -720,28 +588,9 @@ fn pick_target_struct(
     best_xy
 }
 
-/// Pick target structure given an opaque slice of IndexMap indices. Reads
-/// `(hp, xy, uid)` from the dense SoA scratch mirrors (`struct_hp_soa`,
-/// `struct_xy_soa`, `struct_uid_soa`) instead of walking `IndexMap`'s
-/// `Bucket<K,V>` array — contiguous `Vec<f32>` / `Vec<(i32,i32)>` access
-/// instead of a 76-byte struct pointer-chase per candidate.
-/// Indices MUST be valid for the current SoA snapshot (scratch dirty bit
-/// cleared since last insertion/removal).
-///
-/// Returns the index of the chosen structure so the caller can reuse it for
-/// the damage-apply hit (one more SoA + IndexMap write to keep the mirror
-/// in sync).
-///
-/// # Distance metric
-///
-/// We compare squared distances `(dx² + dy²)` instead of `sqrt(dx² + dy²)`.
-/// For our integer-tile coordinates (`x, y ∈ [0, 27]`), the squared sum is
-/// exactly representable as `f32` (max 28² + 28² = 1568 ≪ 2²⁴), so:
-///   - `<` is preserved by removing sqrt (sqrt is strictly monotone on R≥0)
-///   - `==` is preserved (sqrt is bijective; equal squares ⇔ equal sqrts)
-/// The Java engine applies `(float)Math.sqrt(distSqrd)` to integer inputs,
-/// so the squared comparison is byte-equivalent to the engine's float
-/// comparison cascade. Verified by full STRICT-19 + CASCADE parity tests.
+/// Return an index into the current structure snapshot. A placement or removal
+/// invalidates these indices. Squared distances preserve distance ties because
+/// every sum of squared tile offsets on this board is exactly representable in f32.
 #[inline]
 fn pick_target_struct_by_idx(
     state: &SimState,
@@ -885,26 +734,10 @@ fn pick_target_mobile_idx(
     best_idx
 }
 
-/// Exact port of `TargetAndAttackSystem.processTargeting`.
-///
-/// Engine citation: `research/engine_decompiled/sources/com/c1games/terminal/
-/// game/systems/TargetAndAttackSystem.java:25-120`. Attackers fire in game-
-/// object insertion order (structures first — only turrets attack — then
-/// mobiles). Each picks HIGH priority (walker targets) first; if no alive
-/// walker in range, falls back to LOW priority (structure targets). Damage
-/// applied IMMEDIATELY via `HealthComponent.dealDamageToHealthComponent`.
-///
-/// Attackers that died this frame (to SD or earlier attacks) still fire —
-/// engine gate is `isEnabled() || attackWhenDestroyed`. Breached mobiles are
-/// explicitly excluded (they were `disableGameObject`'d in BreachSystem).
+/// Turrets fire in insertion order before mobile units. Each attacker prefers
+/// a mobile target. A breached mobile cannot fire a final shot.
 pub fn system_attack(state: &mut SimState, config: &SimConfig, events: &mut Vec<EventEntry>) {
-    // Snapshot attacker identifiers + per-player enemy lists + pre-extracted
-    // turret info into scratch (reused across frames, capacity preserved).
-    // Rebuild only when `structures_dirty` — set true on every structure
-    // death in `clear_destroyed` + `system_remove_own_unit`. Structures don't
-    // spawn mid-action-phase, and turret damage/range is a spec constant, so
-    // as long as the live structure SET is unchanged, the scratch lists are
-    // also unchanged. Eliminates a per-frame 108-structure IndexMap scan.
+    // Structure positions persist across frames. Mobile positions change every frame.
     if state.scratch.structures_dirty {
         state.scratch.turret_infos.clear();
         state.scratch.p1_struct_xys.clear();
@@ -912,11 +745,7 @@ pub fn system_attack(state: &mut SimState, config: &SimConfig, events: &mut Vec<
         state.scratch.p1_struct_idxs.clear();
         state.scratch.p2_struct_idxs.clear();
         state.scratch.turret_enemy_cands_flat.clear();
-        // Step 2 SoA: rebuild dense (hp, xy, uid) mirrors over ALL structures
-        // (live + dead — slot count matches IndexMap len so `idx` stays valid
-        // for both the cand-flat rebuild below and the damage-write hot path).
-        // Between rebuilds, only HP may mutate; callers updating HP must also
-        // update `struct_hp_soa[idx]` to keep the mirror coherent.
+        // Keep indices aligned with the structure map until the next removal.
         state.scratch.struct_hp_soa.clear();
         state.scratch.struct_xy_soa.clear();
         state.scratch.struct_uid_soa.clear();
@@ -964,16 +793,8 @@ pub fn system_attack(state: &mut SimState, config: &SimConfig, events: &mut Vec<
                 _ => {}
             }
         }
-        // Precompute per-turret enemy-structure candidates within range.
-        // This catches the hot fallback path where no walker is in range and
-        // the turret would otherwise scan the entire enemy roster. Runs once
-        // per wall-death; O(turrets × enemy_structures) ≈ 30 × 54 = 1620 ops.
-        //
-        // Indices (not xys) are stored so the fire path can skip the hash
-        // lookup: `IndexMap::get_index(i)` is O(1) array access. Indices are
-        // valid until the next structures_dirty rebuild — `clear_destroyed`
-        // and `system_remove_own_unit` both flip the dirty bit before any
-        // live index can go stale.
+        // Store contiguous ranges of reachable enemy structures for each turret.
+        // The range remains valid until the next change to the structure map.
         let n_turrets = state.scratch.turret_infos.len();
         for i in 0..n_turrets {
             let ti = state.scratch.turret_infos[i];
@@ -1041,11 +862,7 @@ pub fn system_attack(state: &mut SimState, config: &SimConfig, events: &mut Vec<
     state.scratch.p1_mob_bbox = (p1_lo_x, p1_hi_x, p1_lo_y, p1_hi_y);
     state.scratch.p2_mob_bbox = (p2_lo_x, p2_hi_x, p2_lo_y, p2_hi_y);
 
-    // Turrets first — iterate the pre-extracted info array.
-    // Outer-loop fast skip: a turret with no enemy structs in range AND
-    // no enemy mobile within its bbox + range fires nothing this frame.
-    // Skipping at this level avoids the full `fire_one_turret` call
-    // including its scratch clear + two branch-heavy targeting checks.
+    // Skip turrets outside the enemy bounding box if no structure is in range.
     let n_turrets = state.scratch.turret_infos.len();
     let (p1_bbox, p2_bbox) = (state.scratch.p1_mob_bbox, state.scratch.p2_mob_bbox);
     let (p1_any, p2_any) = (!state.scratch.p1_live_mobs.is_empty(),
@@ -1191,11 +1008,7 @@ fn fire_one_mobile(
     } else if let Some(sxy) = target_struct_xy {
         let hp_before = state.structures[&sxy].hp;
         let (new_hp, _sh, died) = apply_damage(hp_before, 0.0, dmg_tower);
-        // Mirror the HP update into the SoA scratch so the turret hot path
-        // (which reads from struct_hp_soa) stays coherent. Uses
-        // `get_index_of` to resolve xy -> idx — only the mobile-attacker
-        // fallback hits this branch (rare vs. turret count), so the extra
-        // hash lookup is not on the turret hot path.
+        // Reflect the hit in the dense cache before the next attacker selects a target.
         if let Some((idx, _, s)) = state.structures.get_full_mut(&sxy) {
             s.hp = new_hp;
             if idx < state.scratch.struct_hp_soa.len() {
@@ -1386,11 +1199,7 @@ fn fire_one_turret(
 
 // ================================================================ clear_destroyed
 
-/// Pop dead units from state and keep pathfinders in sync. Does NOT emit
-/// death events — those fire inline at each kill site.
-///
-/// Engine citation: `Game.clearDestroyedGameObjects` (Game.java:184-193).
-/// Pure list-cleanup; no events.
+/// Open destroyed tiles in the pathfinders. Death events were emitted on damage.
 pub fn clear_destroyed(state: &mut SimState, _events: &mut Vec<EventEntry>) {
     // Collect dead structure xys into scratch (reused across frames).
     state.scratch.dead_struct_xys.clear();
@@ -1420,17 +1229,7 @@ pub fn clear_destroyed(state: &mut SimState, _events: &mut Vec<EventEntry>) {
 
 // ============================================================= system_remove_own_unit
 
-/// Engine citation: `RemoveOwnUnitSystem.removeOwnUnitProcess`
-/// (research/engine_decompiled/sources/com/c1games/terminal/game/systems/
-/// RemoveOwnUnitSystem.java:20-34).
-///
-/// For each structure with `turn_start_removal` set, if
-/// `turn_start_removal + turns_required_to_remove <= current_turn`, the
-/// structure is refunded and destroyed:
-///   * `refund_metal = cost_total * (hp / max_hp) * refund_pct`
-///   * refund credited via `round01(sp + refund)`.
-///   * Death event emitted with `removed=true`.
-///   * Structure popped from state.structures and from pathfinders.
+/// Apply expired removal orders and refund the surviving fraction of each structure.
 pub fn system_remove_own_unit(
     state: &mut SimState,
     config: &SimConfig,

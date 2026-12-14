@@ -16,7 +16,7 @@ _SHORTHAND_TO_IDX: Dict[str, int] = {
 }
 
 
-# Edge constants — MUST MATCH vendored_sim/map.py constants
+# Edge IDs follow vendored_sim/map.py.
 # (so pysim's pathfinder lookups are correct). Per map.py:
 #   EDGE_TOP_RIGHT     = 0   (x+y==41)
 #   EDGE_TOP_LEFT      = 1   (y-x==14)

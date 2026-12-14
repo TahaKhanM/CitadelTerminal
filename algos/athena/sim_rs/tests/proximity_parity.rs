@@ -1,12 +1,4 @@
-//! ProximityArena parity tests — insertion-order iteration + range queries.
-//!
-//! Engine citations:
-//! * `ProximityArena.java:24-31 addSensor`
-//! * `ProximityArena.java:33-40 removeSensor`
-//! * `ProximitySensorFactory.java:28-41 rasterize` — radius semantics.
-//!
-//! The expected orderings here are **insertion-order-filtered-by-range** —
-//! the parity contract SimCore ships against. See `SIM_PARITY.md` § CASCADE.
+//! Test insertion order and range queries on the spatial index.
 
 use sim_rs::proximity::ProximityArena;
 

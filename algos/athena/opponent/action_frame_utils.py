@@ -1,30 +1,5 @@
-"""Action-frame parsing utilities (Citadel-aware).
-
-All utilities consume per-frame JSON dicts from either `on_action_frame` (live
-play) or a parsed replay line. They produce deterministic state the opponent
-model (Phase 4) and defense engine (Phase 2) consume.
-
-CRITICAL — player_index flip:
-  * gamelib.GameState / GameUnit:   0 = self, 1 = opponent.
-  * Raw action-frame JSON (events): 1 = self, 2 = opponent.
-Every public method of these utilities expects RAW action-frame dicts and
-uses the 1/2 convention internally. If you pass a GameState-derived value
-and confuse the conventions, you WILL miscount enemy spawns as your own.
-
-Verified 2026-04-23 against replays/ranked/v13_*.replay. Event tuple shapes
-(index meanings) — confirmed empirically, not from docs:
-
-  spawn  : [[x, y], unit_type_index, unit_id, player]
-  breach : [[x, y], damage, unit_type_index, unit_id, player]
-  death  : [[x, y], unit_type_index, unit_id, player, self_destruct_bool]
-  damage : [[x, y], damage_amount, unit_type_index, unit_id, player]
-  attack : [[att_x, att_y], [vic_x, vic_y], dmg, att_type, att_id, vic_id, att_player]
-
-Unit type indices align with config["unitInformation"] ordering:
-  0=FF (Wall), 1=EF (Support), 2=DF (Turret),
-  3=PI (Scout), 4=EI (Demolisher), 5=SI (Interceptor),
-  6=RM (Remove), 7=UP (Upgrade).
-"""
+"""Summarise spawns, breaches and resources from raw action frames. The wire
+protocol uses player IDs 1 and 2. The starter library uses indices 0 and 1."""
 
 from __future__ import annotations
 

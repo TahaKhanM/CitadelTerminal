@@ -1,13 +1,4 @@
-"""SimCore state containers.
-
-Players: we follow the raw-JSON convention that matches how replays serialize:
-  p1 = 1 (first player / bottom side)
-  p2 = 2 (second player / top side)
-
-Coordinates: diamond map, 28x28 grid. Player 1 owns y in [0, 13]; player 2
-owns y in [14, 27]. Off-board tiles outside the diamond are never valid; use
-sim.map.on_diamond(x, y).
-"""
+"""Mutable action-phase state. Unit IDs follow the replay and health uses float32."""
 
 from __future__ import annotations
 
@@ -38,7 +29,7 @@ from .config import (
 # constants) + pysim.py (arithmetic sites) + validate.py
 # (_build_state_from_deploy_frame casts at load), and guarded by
 # tests/test_float32_propagation.py. Any site that reassigns one of
-# these fields MUST route through numpy.float32.
+# these fields use numpy.float32.
 FP32 = np.float32
 
 
@@ -69,12 +60,6 @@ class Structure:
     turn_start_removal: Optional[int] = None
     # Mutated per frame
     shielded_already: Set[str] = field(default_factory=set)  # uids shielded by THIS unit (only for Supports)
-
-    @property
-    def max_hp(self) -> float:
-        # Caller sets via SimState helper; max_hp is just the spec hp from config.
-        raise NotImplementedError("read max_hp via SimState.spec_for(struct).hp")
-
 
 @dataclass(slots=True)
 class Mobile:
@@ -120,17 +105,7 @@ class PlayerStats:
 
 @dataclass
 class SimState:
-    """Full mutable state across an action-phase simulation.
-
-    UIDS come exclusively from the replay's spawn events. SimCore never
-    allocates uids; doing so would diverge from engine.jar's monotonic
-    Game.idCount counter and cause every event-join column in the Phase
-    1.B validator to show uid-mismatch noise. apply_deploy_actions (in
-    pysim.py) takes the engine-assigned uid directly from each spawn
-    event's third field (`ev[2]`) and propagates it to the created
-    Structure/Mobile. See engine.jar's Game.getNewID
-    (research/engine_decompiled/sources/.../Game.java:132) for the
-    reference counter."""
+    """Structures are indexed by tile. Preserve insertion order for targeting ties."""
     turn: int
     # Structures indexed by (x, y). Engine allows only one structure per tile.
     structures: Dict[Tuple[int, int], Structure]

@@ -1,40 +1,4 @@
-"""Metamorphic parity tests (Phase 1.B.4).
-
-Metamorphic relations assert that a game-semantic transformation of the
-input produces a predictable transformation of the output. They catch
-bugs that standard unit tests can't: asymmetries between players,
-order-sensitivity in deploy actions, non-determinism, and
-coordinate-frame mistakes.
-
-Four relations shipped:
-
-M1 — player-swap:
-    Swap p1 ↔ p2 in a starting state (coordinates mirrored across
-    y=13.5). The action phase should produce swapped outputs: p1's
-    final HP in original == p2's final HP in swapped, and vice versa.
-
-M2 — mirror-map:
-    Mirror the map across x=13.5 (x' = 27 - x). Edge types swap
-    (BOTTOM_LEFT ↔ BOTTOM_RIGHT, etc.). The action phase should
-    produce x-mirrored outputs for structures and mobiles.
-
-M3 — determinism:
-    Same input, run twice → byte-identical outputs. Guards against
-    stray random calls, set-iteration leakage, or system-time
-    dependencies.
-
-M4 — deploy-commutativity:
-    Spawning [A, B] vs [B, A] in the deploy phase — when A and B are
-    on different tiles with different type_idx — produces identical
-    action-phase output. (Engine: SpawnUnitsSystem orders spawns by
-    command position, but the subsequent action phase treats them as
-    a flat gameObjects list; the only order-sensitivity is tied
-    targeting, which is already handled by uid-based tiebreak.)
-
-Usage:
-  python3 -m algos.athena.sim.metamorphic
-  python3 -m algos.athena.sim.metamorphic --fuzz-n 10000 --seed 42
-"""
+"""Check simulator behaviour under transformations of the same position."""
 
 from __future__ import annotations
 

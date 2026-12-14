@@ -1,51 +1,6 @@
-"""Canonical sort keys for engine event buckets whose emission order is
-JVM-`HashSet`-internal rather than game-semantically determined.
-
-Rationale (Cluster H, Option C)
--------------------------------
-
-Engine's CollisionSystem populates `ColliderComponent.collidedWithThisTurn`
-via ProximityArena.getCollisions() iterating a `Set<Pair<ProximitySensor>>`
-(Java HashSet, ProximityArena.java:42-53). Downstream, ShieldSystem,
-SelfDestructSystem, and TargetAndAttackSystem iterate those collided lists
-in the order the HashSet produced them. Java HashSet iteration order is
-driven by `Object.hashCode()` — a per-object JVM-assigned pseudo-random
-identity hash (HotSpot uses a thread-local PRNG, lazy-assigned on first
-hashCode read) — and the HashSet's internal bucket layout. None of this
-is part of the game contract: the Citadel server could upgrade its JVM
-tomorrow and these emission orders would change with zero game-semantic
-impact.
-
-Rather than emulating the JVM (Option B — ~3 sessions, brittle-by-JVM-
-version) or shipping an intentionally-imperfect partial port that leaves
-"~200 unexplained residual frames" for future confusion (Option A), the
-validator accepts multiset-equality on these four event buckets:
-
-    shield, damage, death, selfDestruct
-
-Both sides (sim + replay) canonicalize the buckets to a stable sort key
-per event, then compare as ordered lists. Content identical → gate
-passes; order JVM-internal → doesn't affect the gate. All *other* event
-buckets (attack, breach, move, spawn, melee) remain strict-ordered —
-their emission is driven by game.gameObjects iteration (insertion order,
-engine AND sim), not HashSet bucketing.
-
-Downstream contract
--------------------
-
-Any code consuming shield / damage / death / selfDestruct event buckets
-must treat them as sets or sort-to-canonical-key before relying on
-order. This applies to:
-  * OffensePlanner beam search (Phase 5)
-  * OpponentModel predictors
-  * sim_rs Rust port (Phase 1.B.5) — uses IndexMap or BTreeMap + emits
-    through these same keys
-  * Any future tooling
-
-If some future planner genuinely requires JVM-exact order, the
-conversation reopens at that point; speculative byte-exactness is
-explicitly rejected here.
-"""
+"""Canonical keys for the shield, damage, death and self-destruction events.
+Java collection order may vary for these four buckets. Keep duplicates
+when comparing them and preserve emission order for every other bucket."""
 
 from __future__ import annotations
 

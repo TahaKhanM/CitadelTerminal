@@ -1,27 +1,6 @@
-//! Config loader — mirror `algos/athena/sim/config.py`.
-//!
-//! Engine citation: `research/engine_decompiled/sources/com/c1games/terminal/
-//! game/Config.java:99-189`. The `processUnitInfoInPlace` method implements
-//! the copy-then-patch semantics for unit upgrades:
-//!
-//! * Lines 99-176: Each field is populated ONLY when present in the JSON;
-//!   fields absent from JSON retain their previous value (which, for the
-//!   base-unit pass, is the `UnitConfig` struct-literal zero-default).
-//! * Lines 184-189: The upgrade variant is built by copying the fully-
-//!   populated base `UnitConfig` and recursively calling
-//!   `processUnitInfoInPlace` on the `upgrade` sub-dict. Because the copy
-//!   starts from the base values (not zeros), any field missing in the
-//!   `upgrade` dict INHERITS the base.
-//!
-//! The concrete consequence this loader is designed to preserve:
-//! * `EF.upgrade` has no `cost1` key in the live Citadel config → upgrade
-//!   inherits `EF.base.cost1 = 4.0`, so upgrading a Support costs 4 SP.
-//!   A naive "zero default on missing upgrade field" would yield 0 SP.
-//! * `FF.upgrade.cost1 = 2.0` IS explicit → Wall upgrade costs 2 SP
-//!   (new for the Citadel comp; was free in the base game).
-//!
-//! Float precision: all f32 end-to-end to mirror engine's Java 32-bit floats
-//! (see the Cluster I parity notes in `engine_semantics.md`).
+//! Load the raw competition config. Upgrade fields inherit the base unit’s
+//! values unless explicitly overridden. For example, supports inherit the
+//! four-point build cost while walls specify a two-point upgrade.
 
 use indexmap::IndexMap;
 use serde_json::Value;
@@ -29,9 +8,7 @@ use std::fs::File;
 use std::io::BufReader;
 use std::path::Path;
 
-// Shorthand constants — match the engine's on-wire values. Athena code that
-// compares unit-type strings MUST use these, never the doc-level rename.
-// See `memory/citadel_runtime_shorthands.md`.
+// Unit codes used on the wire.
 pub const SH_WALL: &str = "FF";
 pub const SH_SUPPORT: &str = "EF";
 pub const SH_TURRET: &str = "DF";

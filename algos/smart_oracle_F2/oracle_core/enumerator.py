@@ -26,22 +26,11 @@ from .plan import (
     ActionPlan,
 )
 
-# I-S6 — Smart-refund constants (probe-driven trap mitigation)
-#
-# Trap detection: only generate smart-refund templates when the probe
-# breach count is at most TRAP_THRESHOLD. With PROBE_SCOUT_COUNT=5,
-# a threshold of 2 means: 0/5, 1/5 or 2/5 breaches => trap; 3+/5 => OK.
-# This is conservative — true traps show 0/5 in suchir-g/not-tnb data.
+# Probe one removal at a time when at most two of the five scouts can score.
 SMART_REFUND_TRAP_THRESHOLD = 2
 # Cap how many smart-refund templates to generate (one per top candidate).
 SMART_REFUND_MAX_TEMPLATES = 3
-# Minimum breach gain to consider a removal worthwhile. Setting this
-# to 3 means the structure removal must restore at least 3 of 5 probe
-# scouts' ability to breach — a strong signal the structure is genuinely
-# trap-causing, not coincidentally correlated with breach.
-# This filter prevents refunding a wall whose removal only marginally
-# improves probe outcome (whose defensive value would be lost for
-# minimal offense gain).
+# Require a gain of at least three scouts before sacrificing a structure.
 SMART_REFUND_MIN_GAIN = 3
 
 
@@ -87,14 +76,7 @@ SECOND_RING = [(TURRET_IDX, 11, 5), (TURRET_IDX, 16, 5)]
 REACTIVE_PATCH_TILES_LEFT = [(7, 8), (5, 9), (4, 10), (6, 10), (8, 8), (9, 7)]
 REACTIVE_PATCH_TILES_RIGHT = [(20, 8), (22, 9), (23, 10), (21, 10), (19, 8), (18, 7)]
 
-# ---------------------------------------------------------------------------
-# Flank-corridor atoms (smart_oracle_F) — only proposed when the funnel
-# detector identifies that the opponent is consistently attacking one flank.
-# Coordinates derived from FUNNEL_COUNTER_PLAN.md §3 (F1) — they cover the
-# breach tiles observed in 8/8 historical funnel losses (left: 3,10/4,9/
-# 5,8/7,6/2,11; right: mirrors). Atoms are PRIORITY-ORDERED for greedy
-# budget filling.
-# ---------------------------------------------------------------------------
+# Cover repeated breaches just inside the left and right corners.
 
 LEFT_FLANK_CORRIDOR = [
     (TURRET_IDX, 3, 10),
@@ -132,17 +114,7 @@ RIGHT_FLANK_MIN = [
 ]
 RIGHT_FLANK_MIN_UPGRADES = [(24, 10)]
 
-# ---------------------------------------------------------------------------
-# Deep-clamp atoms (smart_oracle_F2) — added based on live-ladder loss
-# analysis. The existing FLANK_CORRIDOR templates cover the mid-flank
-# breach tiles (3,10/4,9/5,8 left, 23,9/24,10 right) but MISS:
-#   - Far-LEFT corner (1,12)/(2,11)/(0,13): hit by funnel-rush-v6 ×20
-#   - Far-RIGHT corner (25,11)/(26,12): hit by fluffffy ×15+
-#   - Deep-CENTER tile (16,2) and similar: hit by funnel-rush-v6 ×20
-# These are the tiles where 3 of 4 live losses landed. Templates below
-# cluster turrets+walls around those tiles. Only added when funnel
-# detector returns the matching zone AND classifier says single_archetype.
-# ---------------------------------------------------------------------------
+# These layouts cover deeper attacks missed by the usual flank defences.
 
 # Far-LEFT clamp — covers (0,13)/(1,12)/(2,11) corner
 LEFT_DEEP_CLAMP = [
@@ -270,39 +242,9 @@ def _build_defense_plan(name: str, atoms: Sequence[Tuple[int, int, int]],
 
 
 def _gen_refund_smart(game_state, config) -> List[ActionPlan]:
-    """Probe-driven refund template generator (I-S6).
+    """Propose single removals that open a route through our own layout.
+    Testing removals separately avoids assuming that their gains add up."""
 
-    Strategy:
-      1. Adapt the live game state to the sim_rs schema dict.
-      2. Run the offensive viability probe on the BASE state (no plan
-         changes). Measures current breach rate.
-      3. If base_breach >= PROBE_SCOUT_COUNT - SMART_REFUND_TRAP_THRESHOLD_OFFSET
-         (i.e. trap-free), return empty list — the existing damaged-turret
-         refund handles routine maintenance, smart-refund is for traps only.
-      4. Otherwise, iterate own structures; for each, clone the base state,
-         REMOVE the structure (immediately strip from clone), re-run the
-         probe, and measure the breach delta.
-      5. Sort candidates by breach gain (descending). Generate up to
-         SMART_REFUND_MAX_TEMPLATES refund plans, each with a single
-         KIND_REMOVE op targeting one trap-causing structure. Each plan
-         scores independently in the search.
-
-    Why per-structure single-target plans (not combined)?
-      - The probe measures GAIN PER REMOVAL. Combining removals would
-        change other structures' marginal gains (interaction effects).
-        One template per top-K candidate keeps each plan principled.
-      - The search will combine smart-refund with offense templates
-        (cross-product), so the right scout rush still gets the gain.
-
-    Cost: O(num_own_structures) probe calls per turn. Probe ~0.2 ms each;
-    typical mid-game has ~20-40 structures → ~4-8 ms per turn. Plus one
-    state adapt (~1 ms). Well within budget vs. M1Lite's 394 ms baseline.
-
-    Returns: list of ActionPlan with KIND_REMOVE ops; empty if no trap or
-    no useful candidates found. The plans use the standard refund mechanism
-    (delayed by one turn at 0.9 × cost, per Citadel engine semantics).
-    """
-    # Defensive imports — keep this function isolated from sim_eval at
     # module import time so test suites that don't need sim still load.
     try:
         from .sim_eval import _bridge_or_pysim, _default_config_path, _get_sim_rs
@@ -312,11 +254,8 @@ def _gen_refund_smart(game_state, config) -> List[ActionPlan]:
             probe_offense_viability,
         )
     except Exception:
-        # If sim infrastructure isn't importable (e.g. during partial
-        # unit-test imports), silently skip smart-refund.
         return []
 
-    # Step 1: adapt the game state.
     try:
         base_state = adapt_game_state(
             game_state, my_player=1,
@@ -334,7 +273,6 @@ def _gen_refund_smart(game_state, config) -> List[ActionPlan]:
             return sim_rs.simulate_action_phase_py(state, config_path)
         return _bridge_or_pysim(state, config_path)
 
-    # Step 2: probe the base state with no plan changes.
     empty_plan = ActionPlan(name="probe:base", archetype="probe")
     try:
         base_breach = probe_offense_viability(
@@ -343,13 +281,11 @@ def _gen_refund_smart(game_state, config) -> List[ActionPlan]:
     except Exception:
         return []
 
-    # Step 3: trap-free fast path — no smart-refund needed.
     # We only generate smart-refund templates when the base probe
     # detects a meaningful trap (low breach count).
     if base_breach > SMART_REFUND_TRAP_THRESHOLD:
         return []
 
-    # Step 4: trap detected — find structures whose removal restores
     # viability. Iterate own structures, remove each, re-run probe.
     own_structures = [
         s for s in base_state.get("structures", [])
@@ -368,11 +304,8 @@ def _gen_refund_smart(game_state, config) -> List[ActionPlan]:
         if xy[1] >= ARENA_HALF_Y or xy[1] < 0:
             continue
 
-        # Clone the base state and STRIP this structure (immediate
-        # removal in the test state). This isolates the structure's
-        # impact on offensive viability — even though the actual game
-        # refund is delayed, the probe must see the GONE state to
-        # measure the trap-restoration effect.
+        # Measure the future opening by omitting the structure immediately.
+        # The actual plan still pays the normal removal delay.
         test_state = _shallow_clone_state(base_state)
         test_state["structures"] = [
             s2 for s2 in test_state["structures"]
@@ -397,17 +330,7 @@ def _gen_refund_smart(game_state, config) -> List[ActionPlan]:
     if not removal_gains:
         return []
 
-    # Sort by gain descending. Tie-break by structure type:
-    #   prefer SUPPORTS first (the §16 trap mechanism — supports at
-    #   (12,11)/(15,11) sealing wall-row gaps are the canonical
-    #   trap-causers and refunding them costs least defensive value
-    #   since their main job is offensive shielding; if they're
-    #   trap-prone, they aren't doing it well),
-    #   then WALLS (cheap to lose, refund 0.9 SP, may temporarily
-    #   open a gap that we'll refill next turn),
-    #   then TURRETS last (most defensive value — only refund if
-    #   strictly necessary).
-    # Within the same type, prefer the structure with higher gain.
+    # For equal gains prefer removing a support, then a wall, then a turret.
     _TYPE_REFUND_PRIORITY = {
         SUPPORT_IDX: 0,  # most preferred to refund
         WALL_IDX: 1,
@@ -451,28 +374,15 @@ def _enumerate_defense_templates(game_state, config, sp_budget: float,
     """
     plans: List[ActionPlan] = []
 
-    # 1. EMPTY (just save SP — useful for early-game banking)
+    # EMPTY (just save SP — useful for early-game banking)
     p = ActionPlan(name="defense:none", archetype="none")
     p.sp_cost = 0.0
     plans.append(p)
 
-    # 2. Defense templates — diverse mixes the search picks among.
-    #
-    # ATOM ORDERING NOTE: each template is a PRIORITY ORDERED list of
-    # atoms. _build_defense_plan greedily places atoms while SP allows.
-    # If SP runs out partway through, later atoms go unplaced. Therefore
-    # the order REALLY matters, and we offer multiple templates with
-    # different priority orderings so the search can find the best fit
-    # for current SP.
-    #
-    # CRITICAL: INNER_CORNER_TURRETS at (1,13) and (26,13) intercept
-    # the corner-breach path scouts use to walk around clustered
-    # interior defense. They MUST appear early in templates that
-    # claim to be "real defense."
+    # Structures are placed greedily. Put the corner turrets early in the
+    # list so short budgets can still protect both outside routes.
 
-    # Heuristic_v1-style ordering: turrets first then walls. Wins
-    # because scout rushes are blunted by turrets first; walls fill
-    # in after.
+    # Protect the corners first and spend the balance on walls.
     p = _build_defense_plan(
         "defense:t0_full",
         ANCHOR_TURRETS + INNER_CORNER_TURRETS + SIDELANE_TURRETS +
@@ -567,7 +477,7 @@ def _enumerate_defense_templates(game_state, config, sp_budget: float,
     if p:
         plans.append(p)
 
-    # 3. Wall-heavy (wall row + corner turrets only)
+    # Wall-heavy (wall row + corner turrets only)
     p = _build_defense_plan(
         "defense:wall_heavy",
         INNER_CORNER_TURRETS + WALL_ROW_Y12 + EDGE_WALLS,
@@ -576,7 +486,7 @@ def _enumerate_defense_templates(game_state, config, sp_budget: float,
     if p:
         plans.append(p)
 
-    # 4. Corner-heavy (anchor corners with edge walls)
+    # Corner-heavy (anchor corners with edge walls)
     p = _build_defense_plan(
         "defense:corner_heavy",
         OUTER_CORNER_TURRETS + INNER_CORNER_TURRETS + EDGE_WALLS,
@@ -585,7 +495,7 @@ def _enumerate_defense_templates(game_state, config, sp_budget: float,
     if p:
         plans.append(p)
 
-    # 5. Side-biased (left-heavy and right-heavy)
+    # Side-biased (left-heavy and right-heavy)
     left_atoms = [(TURRET_IDX, 7, 9), (TURRET_IDX, 8, 11), (TURRET_IDX, 4, 11),
                   (TURRET_IDX, 1, 13), (TURRET_IDX, 11, 11), (TURRET_IDX, 13, 11),
                   (WALL_IDX, 2, 13), (WALL_IDX, 4, 13)]
@@ -601,7 +511,7 @@ def _enumerate_defense_templates(game_state, config, sp_budget: float,
     if p:
         plans.append(p)
 
-    # 6. Support-back-row + minimal defense
+    # Support-back-row + minimal defense
     p = _build_defense_plan(
         "defense:supports_only",
         SUPPORTS_BACK,
@@ -610,7 +520,7 @@ def _enumerate_defense_templates(game_state, config, sp_budget: float,
     if p:
         plans.append(p)
 
-    # 7. Second-ring (deep defenders)
+    # Second-ring (deep defenders)
     p = _build_defense_plan(
         "defense:second_ring",
         ANCHOR_TURRETS + SECOND_RING,
@@ -619,7 +529,7 @@ def _enumerate_defense_templates(game_state, config, sp_budget: float,
     if p:
         plans.append(p)
 
-    # 8. Upgrades-only — pick K most-damaged structures, upgrade them.
+    # Upgrades-only — pick K most-damaged structures, upgrade them.
     upgrade_candidates = []
     for x in range(ARENA_DIM):
         for y in range(ARENA_HALF_Y):
@@ -664,7 +574,7 @@ def _enumerate_defense_templates(game_state, config, sp_budget: float,
             plan.mp_cost = 0.0
             plans.append(plan)
 
-    # 9. Refund-and-replace: remove K most-damaged turrets (refund) + place fresh nearby.
+    # Refund-and-replace: remove K most-damaged turrets (refund) + place fresh nearby.
     damaged_turrets = []
     for x in range(ARENA_DIM):
         for y in range(ARENA_HALF_Y):
@@ -693,23 +603,11 @@ def _enumerate_defense_templates(game_state, config, sp_budget: float,
         plan.mp_cost = 0.0
         plans.append(plan)
 
-    # 9b. SMART REFUND (I-S6): probe-driven structure removal targeting
-    # trap-causing structures. Generates refund templates aimed at
-    # whichever own structures, when removed, RESTORE offensive
-    # viability (per the sim_rs probe). Complements the damaged-turret
-    # refund above — operates on ANY own structure type (turret /
-    # support / wall) and uses SIM OUTCOME instead of damage state.
-    #
-    # Key idea (vs §16 of CONTEXT_HANDOFF.md): rather than predict
-    # traps via BFS (over-conservative) or hardcoded tile swaps
-    # (regression-prone), we ASK THE SIMULATOR which structures cause
-    # the trap by removing each candidate and re-running the probe.
-    # The actual game removal goes through the existing KIND_REMOVE
-    # mechanism — engine refunds 0.9 × cost × hp_frac next turn.
+    # A healthy structure can still block our own attack.
     smart_refund_plans = _gen_refund_smart(game_state, config)
     plans.extend(smart_refund_plans)
 
-    # 10. Reactive patches: turret near a recent breach
+    # Reactive patches: turret near a recent breach
     if recent_breaches:
         for k_breaches in (1, 2):
             atoms = []
@@ -730,7 +628,7 @@ def _enumerate_defense_templates(game_state, config, sp_budget: float,
             if p:
                 plans.append(p)
 
-    # 11. Skeleton + upgrade (combined: build atoms + upgrade existing)
+    # Skeleton + upgrade (combined: build atoms + upgrade existing)
     if upgrade_candidates:
         upg_subset = [(x, y) for cost, idx, x, y, _ in upgrade_candidates[:4]]
         p = _build_defense_plan(
@@ -742,13 +640,7 @@ def _enumerate_defense_templates(game_state, config, sp_budget: float,
         if p:
             plans.append(p)
 
-    # 12. Flank-corridor templates (smart_oracle_F) — gated by the funnel
-    # detector AND (in algo_strategy.py) the OpponentClassifier verdict.
-    # The detector trigger is necessary but not sufficient: the classifier
-    # must additionally classify the opponent as `single_archetype` for
-    # algo_strategy to actually pass `funnel_target` here. This prevents
-    # the IS6 regression (oracle multi-archetype opponents stay None) while
-    # still firing on real funnel attackers like ameyg/funnel-rush-v7.
+    # The caller requires agreement between the spawn and breach detectors.
     if funnel_target == "left":
         p = _build_defense_plan(
             "defense:left_flank_corridor",
@@ -907,7 +799,7 @@ def _enumerate_offense_options(game_state, config, mp_budget: float
     """Return ~50-200 offense plans, all feasible at mp_budget."""
     plans: List[ActionPlan] = []
 
-    # 1. HOLD ALL MP (no offensive action — banks for next turn)
+    # HOLD ALL MP (no offensive action — banks for next turn)
     p = ActionPlan(name="offense:hold", archetype="hold")
     p.sp_cost = 0.0
     p.mp_cost = 0.0
@@ -930,7 +822,7 @@ def _enumerate_offense_options(game_state, config, mp_budget: float
     max_demos = int(mp_budget // max(demo_cost, 1e-6))
     max_ints = int(mp_budget // max(int_cost, 1e-6))
 
-    # 2. Scout rush from each launcher × multiple batch sizes
+    # Scout rush from each launcher × multiple batch sizes
     scout_batches = [4, 6, 8, 10, 12, 16, max_scouts]
     scout_batches = sorted({n for n in scout_batches if 1 <= n <= max_scouts})
     for x, y in legal_launchers:
@@ -945,7 +837,7 @@ def _enumerate_offense_options(game_state, config, mp_budget: float
             p.mp_cost = cost
             plans.append(p)
 
-    # 3. Demolisher rush from each launcher × batches (only if MP ≥ 3)
+    # Demolisher rush from each launcher × batches (only if MP ≥ 3)
     if max_demos >= 1:
         demo_batches = [1, 2, 3, 4, 6, max_demos]
         demo_batches = sorted({n for n in demo_batches if 1 <= n <= max_demos})
@@ -961,7 +853,7 @@ def _enumerate_offense_options(game_state, config, mp_budget: float
                 p.mp_cost = cost
                 plans.append(p)
 
-    # 4. Interceptor screen — small batches from launcher, anti-rush
+    # Interceptor screen — small batches from launcher, anti-rush
     if max_ints >= 1:
         int_batches = [1, 2, 3, max_ints]
         int_batches = sorted({n for n in int_batches if 1 <= n <= max_ints})
@@ -982,7 +874,7 @@ def _enumerate_offense_options(game_state, config, mp_budget: float
                 p.mp_cost = cost
                 plans.append(p)
 
-    # 5. Mixed wave: 1 demo (frontline crusher) + N scouts (cleanup)
+    # Mixed wave: 1 demo (frontline crusher) + N scouts (cleanup)
     if max_demos >= 1 and max_scouts >= 4:
         for x, y in [(13, 0), (14, 0), (3, 10), (24, 10)]:
             if not _is_legal_spawn_tile(game_state, x, y):
@@ -1002,7 +894,7 @@ def _enumerate_offense_options(game_state, config, mp_budget: float
                     p.mp_cost = cost
                     plans.append(p)
 
-    # 6. Two-prong: split MP across both center launchers
+    # Two-prong: split MP across both center launchers
     if max_scouts >= 4:
         for n_each in (3, 4, 6):
             cost = 2 * n_each * scout_cost
@@ -1048,16 +940,7 @@ def enumerate_plans(game_state, config, *,
                     max_plans: int = 1500,
                     funnel_target: Optional[str] = None,
                     ) -> List[ActionPlan]:
-    """Generate a diverse, feasible candidate set of ActionPlans.
-
-    Returns a list of plans, each with sp_cost / mp_cost pre-computed.
-    Caller is expected to evaluate each via the search.
-
-    `funnel_target` ∈ {None, "left", "right"} forwards to
-    _enumerate_defense_templates so flank-corridor templates appear
-    in the candidate pool when the funnel detector has fired
-    (smart_oracle_F extension).
-    """
+    """Pair affordable layouts and launches, excluding tiles blocked by new structures."""
     sp = float(game_state.get_resource(SP_RES, 0))
     mp = float(game_state.get_resource(MP_RES, 0))
 
@@ -1068,12 +951,7 @@ def enumerate_plans(game_state, config, *,
     if not defenses:
         defenses = [ActionPlan(name="defense:none", archetype="none")]
 
-    # I-S6: smart-refund templates are HIGH-PRIORITY — they're only
-    # generated when the probe detects a trap, and they're the highest-
-    # signal candidates we have for trap states. Reorder the defenses
-    # list so smart-refund templates appear FIRST, ensuring they're
-    # cross-producted with all offense templates before max_plans is
-    # hit. The remaining defenses keep their original order.
+    # Try removals before the candidate cap can exclude those layouts.
     smart_refund_defenses = [d for d in defenses if d.archetype == "refund_smart"]
     other_defenses = [d for d in defenses if d.archetype != "refund_smart"]
     defenses_ordered = smart_refund_defenses + other_defenses

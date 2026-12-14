@@ -14,24 +14,8 @@ pub mod systems;
 
 #[cfg(feature = "pyo3")]
 mod py_api {
-    //! PyO3 bindings for cross_validate.py.
-    //!
-    //! Exposes a single `simulate_action_phase_py(state_dict, config_path)`
-    //! function that mirrors the Python reference API expected by
-    //! `algos/athena/sim/cross_validate.py`:
-    //!
-    //! * Input: a state dict (same shape as `_py_state_to_dict` emits) +
-    //!   a path string to the Citadel config JSON snapshot.
-    //! * Output: post-simulation state dict with the same shape.
-    //!
-    //! UIDs cross the boundary as strings (matching Python's replay wire
-    //! format) and are parsed to `u32` on ingress / stringified on egress.
-    //! All floats are Python `float` (f64); we down-cast to `f32` on ingress
-    //! and up-cast on egress to match engine precision.
-    //!
-    //! Build:
-    //!     cd algos/athena/sim_rs
-    //!     maturin develop --release --features pyo3
+    //! PyO3 boundary for state dictionaries. IDs cross the boundary as strings.
+    //! Convert Python floats to f32 on input and widen them again on output.
 
     use pyo3::prelude::*;
     use pyo3::types::{PyDict, PyList};
